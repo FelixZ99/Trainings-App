@@ -24,6 +24,7 @@
    - Umsetzung der Stufen: Stufe 1 = 6 × 1/2 min, Stufe 2 = 8 × 1/2 min, Stufe 3 = 6 × 2/2 min, Stufe 4 = 4 × 4/3 min (Belastung/Pause). Nur Einheiten mit genau den Stufen-Werten zählen für die Steigerung. RPE 8 zählt weder hoch noch setzt zurück.
    - Ansagen mit deutscher Stimme (ohne Signalton), Stimme in „Mehr“ wählbar (Premium/Erweitert bevorzugt)
    - Countdown am Phasenende: „Intervallstart in 5, 4, 3, 2, 1, los“, „Pause in 5 … 1, stopp“, im letzten Intervall „Fertig in 5 … 1, stopp“
+   - Zu Beginn von Belastung und Pause keine weitere Ansage (nur „Letztes Intervall“ beim letzten)
 
 ## Spätere Etappe (noch nicht gebaut)
 4. **Auswertung** (nur Laufen + Gesamt): Pace lockerer Läufe über Zeit, Bestzeiten 1/5/10 km, Pace pro Intervall, Wochenumfang, Plan-Erfüllung in %, Belastung (Dauer × RPE)

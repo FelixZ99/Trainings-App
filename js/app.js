@@ -981,14 +981,15 @@ function phaseInfo(p) {
   const d = durationKeys(p.dur);
   if (p.type === 'warmup') return ['warmup', ...d];
   if (p.type === 'cooldown') return ['cooldown', ...d];
-  if (p.type === 'rest') return ['rest', ...d];
-  if (p.rep === run.config.reps && run.config.reps > 1) return ['last', ...d];
-  return ['interval', `n${p.rep}`, 'of', `n${run.config.reps}`, ...d];
+  // Belastung und Pause: keine Ansage (Countdown reicht), nur das letzte Intervall wird genannt
+  if (p.type === 'work' && p.rep === run.config.reps && run.config.reps > 1) return ['last'];
+  return null;
 }
 
 function announcePhase({ interrupt = true } = {}) {
   const p = run.phases[run.phaseIdx];
-  if (p) speaker.say(phaseInfo(p), { interrupt });
+  const keys = p && phaseInfo(p);
+  if (keys) speaker.say(keys, { interrupt });
 }
 
 // Countdown am Ende einer Phase: „Intervallstart in 5, 4, 3, 2, 1, los“ usw.
