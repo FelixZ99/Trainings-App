@@ -2,7 +2,7 @@ import * as db from './db.js';
 import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN, INTERVAL_LEVELS, DEFAULT_INTERVAL_CONFIG } from './seed.js';
 import { Gps, Announcer, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, durationKeys } from './run-engine.js';
 
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const BACKUP_SCHEMA = 1;
 
 // ---------------------------------------------------------------- Hilfen
@@ -950,7 +950,9 @@ function startRun() {
   gps.listeners.add(onGpsPoint);
   screenLock.on();
   // Die erste Ansage muss direkt nach dem Tippen kommen (iOS gibt Ton sonst nicht frei)
-  if (run.interval) announcePhase(); else speaker.say('start');
+  // Gibt gleichzeitig den Ton für alle späteren Ansagen frei.
+  const firstInfo = run.interval && phaseInfo(run.phases[0]);
+  speaker.say(firstInfo || 'start');
   state.tab = 'recording';
   render();
   scheduleCues();
