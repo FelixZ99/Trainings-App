@@ -747,7 +747,13 @@ const actions = {
   'ex-edit': el => openExerciseEditor(el.dataset.tpl, +el.dataset.i),
   'ex-add': el => openAddExercise(el.dataset.tpl),
   'export': () => doExport(),
-  'voice-test': () => speaker.say('Intervallstart in 5, 4, 3, 2, 1, los! Intervall 1 von 6, 2 Minuten.'),
+  'voice-test': () => {
+    // Probe mit echtem Timing: 5 … 1 im Sekundentakt, „Los!“ nach genau 5 Sekunden
+    speaker.say('Intervallstart in', { interrupt: true });
+    const lat = speaker.latency, pre = speaker.estimate('Intervallstart in') + 150;
+    [5, 4, 3, 2, 1].forEach((k, i) => setTimeout(() => speaker.say(String(k), { interrupt: false }), pre + i * 1000 - lat));
+    setTimeout(() => speaker.say('Los!', { interrupt: false }), pre + 5000 - lat);
+  },
   'import': () => document.getElementById('import-file')?.click(),
 };
 
@@ -808,7 +814,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { saveWorkoutDraft(); if (run) snapshotRun(); }
   else {
     screenLock.refresh();
-    if (run) tick();
+    if (run) { tick(); scheduleCues(); }
     else if (state.tab === 'week' || state.tab === 'day') render(); // Datum kann sich geändert haben
   }
 });
@@ -932,7 +938,6 @@ function startRun() {
   run = {
     entryId: p.entry.id, title: p.entry.title, interval: p.interval, config: p.config ? { ...p.config } : null,
     phases, phaseIdx: 0, phaseStartMs: 0, phaseDist: phases.map(() => 0), phaseDurs: phases.map(() => 0),
-    said30: false, cdLast: 6, boundarySaid: false,
     startedAt: Date.now(), activeMs: 0, runningSince: Date.now(),
     distanceM: 0, track: [], lastPt: null, recent: [],
   };
@@ -944,6 +949,7 @@ function startRun() {
   if (run.interval) announcePhase(); else speaker.say('Los geht’s.');
   state.tab = 'recording';
   render();
+  scheduleCues();
   tickTimer = setInterval(tick, 250);
   snapTimer = setInterval(snapshotRun, 5000);
 }
@@ -989,10 +995,32 @@ function countdownWords(i) {
   return null; // z. B. Ende des Auslaufens
 }
 
-// Sprache startet auf dem iPhone mit kurzer Verzögerung – deshalb etwas früher sprechen.
-const SPEECH_LEAD_MS = 400;
+// ---- Zeitgenaue Ansagen
+// Alle Ansagen einer Phase werden beim Phasenbeginn als Timer geplant:
+// „Intervallstart in“ endet kurz vor der 5-Sekunden-Marke, dann 5 … 1 im Sekundentakt,
+// „Los!“/„Stopp!“ genau beim Phasenwechsel. Die Anlaufzeit der Stimme wird abgezogen.
+let cueTimers = [];
+function clearCues() { cueTimers.forEach(clearTimeout); cueTimers = []; }
 
-function resetPhaseCues() { run.said30 = false; run.cdLast = 6; run.boundarySaid = false; }
+function scheduleCues() {
+  clearCues();
+  if (!run?.interval || !run.runningSince || run.done) return;
+  const phase = run.phases[run.phaseIdx];
+  if (!phase) return;
+  const remaining = phase.dur * 1000 - (activeMs() - run.phaseStartMs);
+  const lat = speaker.latency;
+  const at = (msBeforeEnd, text) => {
+    const delay = remaining - msBeforeEnd - lat;
+    if (delay >= 0) cueTimers.push(setTimeout(() => { if (run && run.runningSince) speaker.say(text, { interrupt: false }); }, delay));
+  };
+  if (phase.dur >= 60) at(30000, 'Noch 30 Sekunden.');
+  const words = countdownWords(run.phaseIdx);
+  if (words && phase.dur >= 10) {
+    at(5000 + speaker.estimate(words[0]) + 150, words[0]);
+    for (let k = 5; k >= 1; k--) at(k * 1000, String(k));
+    at(0, words[1]);
+  }
+}
 
 function tick() {
   if (!run || run.done) return;
@@ -1007,29 +1035,8 @@ function tick() {
     }
     if (run.phaseIdx >= run.phases.length) { finishRun(true); return; }
     if (advanced) {
-      // Nach „Los“/„Stopp“ die Info anhängen, sonst (z. B. nach Hintergrund) direkt ansagen
-      announcePhase({ interrupt: !run.boundarySaid });
-      resetPhaseCues();
-    }
-    const phase = run.phases[run.phaseIdx];
-    const remaining = phase.dur * 1000 - (t - run.phaseStartMs);
-    if (run.runningSince) {
-      if (!run.said30 && remaining <= 30000 + SPEECH_LEAD_MS) {
-        run.said30 = true;
-        if (phase.dur >= 60 && remaining > 27000) speaker.say('Noch 30 Sekunden.');
-      }
-      const words = countdownWords(run.phaseIdx);
-      if (words && phase.dur >= 10) {
-        const k = Math.ceil((remaining - SPEECH_LEAD_MS) / 1000);
-        if (k >= 1 && k <= 5 && k < run.cdLast) {
-          speaker.say(run.cdLast === 6 ? `${words[0]} ${k}` : String(k));
-          run.cdLast = k;
-        }
-        if (!run.boundarySaid && remaining <= SPEECH_LEAD_MS) {
-          speaker.say(words[1]);
-          run.boundarySaid = true;
-        }
-      }
+      announcePhase({ interrupt: false }); // nach „Los!“/„Stopp!“ anhängen
+      scheduleCues();
     }
   }
   updateRecording();
@@ -1095,12 +1102,14 @@ function togglePause() {
   if (run.runningSince) {
     run.activeMs = activeMs();
     run.runningSince = null;
+    clearCues();
     speaker.say('Pausiert.');
   } else {
     run.runningSince = Date.now();
     run.lastPt = null;
     run.recent = [];
     speaker.say('Weiter.');
+    scheduleCues();
   }
   updateRecording();
 }
@@ -1111,9 +1120,10 @@ function skipPhase() {
   run.phaseDurs[run.phaseIdx] = (t - run.phaseStartMs) / 1000;
   run.phaseStartMs = t;
   run.phaseIdx++;
-  resetPhaseCues();
+  clearCues();
   if (run.phaseIdx >= run.phases.length) { finishRun(true); return; }
   announcePhase();
+  scheduleCues();
   updateRecording();
 }
 
@@ -1124,6 +1134,7 @@ function snapshotRun() {
 }
 
 function stopTimers() {
+  clearCues();
   clearInterval(tickTimer); clearInterval(snapTimer);
   tickTimer = snapTimer = null;
 }

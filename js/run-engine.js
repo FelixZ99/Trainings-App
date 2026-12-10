@@ -132,13 +132,45 @@ export class Speaker {
     this.voice = voices.find(v => v.voiceURI === this.preferredURI) || voices[0] || null;
   }
   setPreferred(uri) { this.preferredURI = uri || null; this.choose(); }
+  // Gemessene Werte: Anlaufzeit der Stimme und Sprechdauer je Text (werden auf dem Gerät gespeichert)
+  loadStats() {
+    if (this.stats) return;
+    try { this.stats = JSON.parse(localStorage.getItem('speechStats')) || null; } catch { this.stats = null; }
+    if (!this.stats || typeof this.stats.latency !== 'number') this.stats = { latency: 300, dur: {} };
+  }
+  saveStats() { try { localStorage.setItem('speechStats', JSON.stringify(this.stats)); } catch { /* egal */ } }
+  // Erwartete Anlaufzeit in ms (Zeit von speak() bis der Ton beginnt)
+  get latency() { this.loadStats(); return this.stats.latency; }
+  // Erwartete Sprechdauer eines Textes in ms
+  estimate(text) {
+    this.loadStats();
+    return this.stats.dur[text] ?? Math.max(350, text.length * 70);
+  }
   say(text, { interrupt = true } = {}) {
     if (!this.enabled) return;
+    this.loadStats();
     if (interrupt) speechSynthesis.cancel();
+    const idle = !speechSynthesis.speaking && !speechSynthesis.pending;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = this.voice?.lang || 'de-DE';
     if (this.voice) u.voice = this.voice;
-    u.rate = 1.05;
+    u.rate = 1.0;
+    const t0 = performance.now();
+    let started = 0;
+    u.onstart = () => {
+      started = performance.now();
+      const lat = started - t0;
+      if (idle && !interrupt && lat >= 0 && lat < 2000) this.stats.latency = Math.round(0.7 * this.stats.latency + 0.3 * lat);
+    };
+    u.onend = () => {
+      if (!started) return;
+      const d = performance.now() - started;
+      if (d > 50 && d < 10000) {
+        const old = this.stats.dur[text];
+        this.stats.dur[text] = Math.round(old ? 0.6 * old + 0.4 * d : d);
+        this.saveStats();
+      }
+    };
     speechSynthesis.speak(u);
   }
 }
