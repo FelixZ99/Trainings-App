@@ -581,6 +581,9 @@ async function renderData() {
       ${voices.length ? `<label class="lbl" for="voice-pick">Stimme</label>
         <select id="voice-pick" class="text-input">${voices.map(v => `<option value="${esc(v.voiceURI)}"${v.voiceURI === curVoice ? ' selected' : ''}>${esc(v.name)}${v.lang !== 'de-DE' ? ` (${esc(v.lang)})` : ''}</option>`).join('')}</select>`
         : '<div class="meta">Stimmen werden geladen … Seite ggf. neu öffnen.</div>'}
+      <label class="lbl" for="audio-mode">Bei Musik / Stumm-Modus</label>
+      <select id="audio-mode" class="text-input">${AUDIO_MODES.map(m => `<option value="${m.v}"${m.v === speaker.audioMode ? ' selected' : ''}>${m.label}</option>`).join('')}</select>
+      ${Speaker.audioSessionSupported ? '' : '<div class="meta">Diese iOS-Version unterstützt die Einstellung nicht.</div>'}
       <div class="actions"><button class="btn" data-action="voice-test">▶ Probe hören</button></div>
       <div class="info"><p>Hier erscheinen nur die Stimmen, die Safari für Web-Apps freigibt – meist die eingebauten Standardstimmen. Siri-Stimmen und nachgeladene Stimmen („erweitert“, „premium“) lässt Apple für Web-Apps in der Regel nicht zu.</p></div>
     </section>`;
@@ -797,6 +800,11 @@ view.addEventListener('input', e => {
 });
 
 view.addEventListener('change', e => {
+  if (e.target.id === 'audio-mode') {
+    speaker.setAudioMode(e.target.value);
+    db.setMeta('audioMode', e.target.value);
+    return;
+  }
   if (e.target.id === 'voice-pick') {
     speaker.setPreferred(e.target.value);
     db.setMeta('voiceURI', e.target.value);
@@ -821,6 +829,12 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------- Laufen + Intervalle
 const gps = new Gps();
+const AUDIO_MODES = [
+  { v: 'transient', label: 'Musik leiser, Ansage darüber' },
+  { v: 'transient-solo', label: 'Musik kurz anhalten, danach weiter' },
+  { v: 'playback', label: 'Auch im Stumm-Modus (Musik stoppt evtl.)' },
+  { v: 'auto', label: 'Standard (wie bisher)' },
+];
 const speaker = new Speaker();
 const screenLock = new ScreenLock();
 let prepTimer = null;
@@ -1381,6 +1395,7 @@ async function start() {
     await seedIfNeeded();
     await loadBase();
     speaker.setPreferred(await db.getMeta('voiceURI', null));
+    speaker.setAudioMode(await db.getMeta('audioMode', 'transient'));
     speechSynthesis?.addEventListener?.('voiceschanged', () => { if (state.tab === 'data') renderData(); });
     await render();
     checkInterruptedRun();

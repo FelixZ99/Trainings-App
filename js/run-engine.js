@@ -132,6 +132,13 @@ export class Speaker {
     this.voice = voices.find(v => v.voiceURI === this.preferredURI) || voices[0] || null;
   }
   setPreferred(uri) { this.preferredURI = uri || null; this.choose(); }
+  // Wie sich die Ansagen gegenüber Musik und Stumm-Modus verhalten (Safari „Audio Session“).
+  // transient = Musik leiser · transient-solo = Musik kurz anhalten · playback = auch bei Stumm · auto = Standard
+  static get audioSessionSupported() { return 'audioSession' in navigator; }
+  setAudioMode(mode) { this.audioMode = mode || 'transient'; this.applyAudioMode(); }
+  applyAudioMode() {
+    try { if (navigator.audioSession && navigator.audioSession.type !== this.audioMode) navigator.audioSession.type = this.audioMode; } catch { /* nicht unterstützt */ }
+  }
   // Gemessene Werte: Anlaufzeit der Stimme und Sprechdauer je Text (werden auf dem Gerät gespeichert)
   loadStats() {
     if (this.stats) return;
@@ -171,6 +178,7 @@ export class Speaker {
         this.saveStats();
       }
     };
+    this.applyAudioMode();
     speechSynthesis.speak(u);
   }
 }
