@@ -22,7 +22,8 @@
 2. **Laufen:** GPS-Aufzeichnung (Distanz, Zeit, Pace), Display bleibt an (Wake Lock), RPE 1–10 nach jeder Einheit
 3. **Intervall-Trainer:** Regler für Belastung 15 s–5 min, Pause 30 s–5 min (15-s-Schritte), Wiederholungen 1–12, Ein-/Auslaufen 0–20 min, Gesamtdauer anzeigen. Sprachansagen über Kopfhörer (Phasenwechsel, „noch 30 Sekunden“, „letztes Intervall“). Stufen: 6–8×1/2 min, 6×2/2 min, 4×4/3 min. Nach 3 Einheiten auf einer Stufe mit RPE ≤ 7 Pop-up „Steigern?“ Ja/Noch nicht; RPE 9–10 setzt den Zähler zurück
    - Umsetzung der Stufen: Stufe 1 = 6 × 1/2 min, Stufe 2 = 8 × 1/2 min, Stufe 3 = 6 × 2/2 min, Stufe 4 = 4 × 4/3 min (Belastung/Pause). Nur Einheiten mit genau den Stufen-Werten zählen für die Steigerung. RPE 8 zählt weder hoch noch setzt zurück.
-   - Ansagen mit deutscher Stimme (ohne Signalton)
+   - Ansagen mit deutscher Stimme (ohne Signalton), Stimme in „Mehr“ wählbar (Premium/Erweitert bevorzugt)
+   - Countdown am Phasenende: „Intervallstart in 5, 4, 3, 2, 1, los“, „Pause in 5 … 1, stopp“, im letzten Intervall „Fertig in 5 … 1, stopp“
 
 ## Spätere Etappe (noch nicht gebaut)
 4. **Auswertung** (nur Laufen + Gesamt): Pace lockerer Läufe über Zeit, Bestzeiten 1/5/10 km, Pace pro Intervall, Wochenumfang, Plan-Erfüllung in %, Belastung (Dauer × RPE)

@@ -104,24 +104,39 @@ export class Gps {
 }
 
 // ---------------------------------------------------------------- Sprachansagen
+// Natürlich klingende Stimmen zuerst (Premium/Erweitert muss man am iPhone einmal laden).
+const GOOD = /premium|enhanced|erweitert|neural|natural/i;
+const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|grandma|grandpa|oma|opa|eddy|flo|reed|rocko|sandy|shelley/i;
+
 export class Speaker {
-  constructor() { this.voice = null; this.enabled = 'speechSynthesis' in window; this.pickVoice(); }
-  pickVoice() {
-    if (!this.enabled) return;
-    const choose = () => {
-      const voices = speechSynthesis.getVoices();
-      this.voice = voices.find(v => v.lang === 'de-DE' && v.localService) || voices.find(v => v.lang?.startsWith('de')) || null;
-    };
-    choose();
-    speechSynthesis.addEventListener?.('voiceschanged', choose);
+  constructor() {
+    this.voice = null;
+    this.preferredURI = null;
+    this.enabled = 'speechSynthesis' in window;
+    if (this.enabled) {
+      this.choose();
+      speechSynthesis.addEventListener?.('voiceschanged', () => this.choose());
+    }
   }
+  // Alle deutschen Stimmen, die besten zuerst
+  germanVoices() {
+    if (!this.enabled) return [];
+    const score = v => (GOOD.test(v.name) ? 0 : 10) + (v.lang === 'de-DE' ? 0 : 1) + (NOVELTY.test(v.name) ? 50 : 0);
+    return speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('de'))
+      .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name));
+  }
+  choose() {
+    const voices = this.germanVoices();
+    this.voice = voices.find(v => v.voiceURI === this.preferredURI) || voices[0] || null;
+  }
+  setPreferred(uri) { this.preferredURI = uri || null; this.choose(); }
   say(text, { interrupt = true } = {}) {
     if (!this.enabled) return;
     if (interrupt) speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'de-DE';
+    u.lang = this.voice?.lang || 'de-DE';
     if (this.voice) u.voice = this.voice;
-    u.rate = 1.0;
+    u.rate = 1.05;
     speechSynthesis.speak(u);
   }
 }

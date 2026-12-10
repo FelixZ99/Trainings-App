@@ -574,8 +574,19 @@ async function renderData() {
   try { persisted = await navigator.storage?.persisted?.(); } catch { /* egal */ }
   const n = (await db.getAll('sessions')).length;
   const last = await db.getMeta('lastExport');
-  view.innerHTML = `<div class="head"><h1>Backup</h1></div>
-    <p class="sub">Alle Daten liegen nur auf diesem iPhone. Sichere sie regelmäßig.</p>
+  const voices = speaker.germanVoices();
+  const curVoice = speaker.voice?.voiceURI ?? '';
+  const voiceCard = `<section class="card">
+      <h2>Stimme für Ansagen</h2>
+      ${voices.length ? `<label class="lbl" for="voice-pick">Stimme</label>
+        <select id="voice-pick" class="text-input">${voices.map(v => `<option value="${esc(v.voiceURI)}"${v.voiceURI === curVoice ? ' selected' : ''}>${esc(v.name)}${v.lang !== 'de-DE' ? ` (${esc(v.lang)})` : ''}</option>`).join('')}</select>`
+        : '<div class="meta">Stimmen werden geladen … Seite ggf. neu öffnen.</div>'}
+      <div class="actions"><button class="btn" data-action="voice-test">▶ Probe hören</button></div>
+      <div class="info"><p>Natürlicher klingen die Stimmen mit „Erweitert“ oder „Premium“. So lädst du eine: iPhone-<b>Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → Deutsch</b> → z. B. „Anna (Premium)“ oder „Helena (Erweitert)“ antippen und laden. Danach die App ganz schließen und neu öffnen und die Stimme hier auswählen.</p></div>
+    </section>`;
+  view.innerHTML = `<div class="head"><h1>Einstellungen</h1></div>
+    ${voiceCard}
+    <p class="sub" style="margin-top:20px">Backup: Alle Daten liegen nur auf diesem iPhone. Sichere sie regelmäßig.</p>
     <section class="card">
       <h2>Daten exportieren</h2>
       <div class="meta">${n} gespeicherte Einheiten${last ? ` · letzter Export ${fmtShort(last.slice(0, 10))}` : ''}</div>
@@ -736,6 +747,7 @@ const actions = {
   'ex-edit': el => openExerciseEditor(el.dataset.tpl, +el.dataset.i),
   'ex-add': el => openAddExercise(el.dataset.tpl),
   'export': () => doExport(),
+  'voice-test': () => speaker.say('Intervallstart in 5, 4, 3, 2, 1, los! Intervall 1 von 6, 2 Minuten.'),
   'import': () => document.getElementById('import-file')?.click(),
 };
 
@@ -779,6 +791,12 @@ view.addEventListener('input', e => {
 });
 
 view.addEventListener('change', e => {
+  if (e.target.id === 'voice-pick') {
+    speaker.setPreferred(e.target.value);
+    db.setMeta('voiceURI', e.target.value);
+    speaker.say('Hallo, so klinge ich.');
+    return;
+  }
   if (e.target.id === 'import-file' && e.target.files?.[0]) {
     doImport(e.target.files[0]);
     e.target.value = '';
@@ -913,7 +931,8 @@ function startRun() {
   if (p.interval && !phases.length) { toast('Bitte mindestens ein Intervall einstellen'); return; }
   run = {
     entryId: p.entry.id, title: p.entry.title, interval: p.interval, config: p.config ? { ...p.config } : null,
-    phases, phaseIdx: 0, phaseStartMs: 0, phaseDist: phases.map(() => 0), phaseDurs: phases.map(() => 0), said30: false,
+    phases, phaseIdx: 0, phaseStartMs: 0, phaseDist: phases.map(() => 0), phaseDurs: phases.map(() => 0),
+    said30: false, cdLast: 6, boundarySaid: false,
     startedAt: Date.now(), activeMs: 0, runningSince: Date.now(),
     distanceM: 0, track: [], lastPt: null, recent: [],
   };
@@ -947,18 +966,33 @@ function onGpsPoint(pt) {
   while (run.recent.length > 2 && now - run.recent[0].ms > 30000) run.recent.shift();
 }
 
-function announcePhase() {
-  const p = run.phases[run.phaseIdx];
-  if (!p) return;
+// Ansage zu Beginn einer Phase (kurz, weil direkt nach „Los“/„Stopp“ gesprochen)
+function phaseInfo(p) {
   const d = speakDur(p.dur);
-  let text;
-  if (p.type === 'warmup') text = `Einlaufen. ${d}.`;
-  else if (p.type === 'cooldown') text = `Auslaufen. ${d}.`;
-  else if (p.type === 'rest') text = `Pause. ${d}.`;
-  else if (p.rep === run.config.reps && run.config.reps > 1) text = `Letztes Intervall. Belastung, ${d}.`;
-  else text = `Intervall ${p.rep} von ${run.config.reps}. Belastung, ${d}.`;
-  speaker.say(text);
+  if (p.type === 'warmup') return `Einlaufen, ${d}.`;
+  if (p.type === 'cooldown') return `Auslaufen, ${d}.`;
+  if (p.type === 'rest') return `Pause, ${d}.`;
+  if (p.rep === run.config.reps && run.config.reps > 1) return `Letztes Intervall, ${d}.`;
+  return `Intervall ${p.rep} von ${run.config.reps}, ${d}.`;
 }
+
+function announcePhase({ interrupt = true } = {}) {
+  const p = run.phases[run.phaseIdx];
+  if (p) speaker.say(phaseInfo(p), { interrupt });
+}
+
+// Countdown am Ende einer Phase: „Intervallstart in 5, 4, 3, 2, 1, los“ usw.
+function countdownWords(i) {
+  const cur = run.phases[i], next = run.phases[i + 1];
+  if (next?.type === 'work') return ['Intervallstart in', 'Los!'];
+  if (cur.type === 'work') return cur.rep === run.config.reps ? ['Fertig in', 'Stopp!'] : ['Pause in', 'Stopp!'];
+  return null; // z. B. Ende des Auslaufens
+}
+
+// Sprache startet auf dem iPhone mit kurzer Verzögerung – deshalb etwas früher sprechen.
+const SPEECH_LEAD_MS = 400;
+
+function resetPhaseCues() { run.said30 = false; run.cdLast = 6; run.boundarySaid = false; }
 
 function tick() {
   if (!run || run.done) return;
@@ -969,15 +1003,33 @@ function tick() {
       run.phaseDurs[run.phaseIdx] = run.phases[run.phaseIdx].dur;
       run.phaseStartMs += run.phases[run.phaseIdx].dur * 1000;
       run.phaseIdx++;
-      run.said30 = false;
       advanced = true;
     }
     if (run.phaseIdx >= run.phases.length) { finishRun(true); return; }
-    if (advanced) announcePhase();
-    const remaining = run.phases[run.phaseIdx].dur * 1000 - (t - run.phaseStartMs);
-    if (!run.said30 && remaining <= 30000) {
-      run.said30 = true;
-      if (run.phases[run.phaseIdx].dur >= 60 && remaining > 27000) speaker.say('Noch 30 Sekunden.');
+    if (advanced) {
+      // Nach „Los“/„Stopp“ die Info anhängen, sonst (z. B. nach Hintergrund) direkt ansagen
+      announcePhase({ interrupt: !run.boundarySaid });
+      resetPhaseCues();
+    }
+    const phase = run.phases[run.phaseIdx];
+    const remaining = phase.dur * 1000 - (t - run.phaseStartMs);
+    if (run.runningSince) {
+      if (!run.said30 && remaining <= 30000 + SPEECH_LEAD_MS) {
+        run.said30 = true;
+        if (phase.dur >= 60 && remaining > 27000) speaker.say('Noch 30 Sekunden.');
+      }
+      const words = countdownWords(run.phaseIdx);
+      if (words && phase.dur >= 10) {
+        const k = Math.ceil((remaining - SPEECH_LEAD_MS) / 1000);
+        if (k >= 1 && k <= 5 && k < run.cdLast) {
+          speaker.say(run.cdLast === 6 ? `${words[0]} ${k}` : String(k));
+          run.cdLast = k;
+        }
+        if (!run.boundarySaid && remaining <= SPEECH_LEAD_MS) {
+          speaker.say(words[1]);
+          run.boundarySaid = true;
+        }
+      }
     }
   }
   updateRecording();
@@ -1059,7 +1111,7 @@ function skipPhase() {
   run.phaseDurs[run.phaseIdx] = (t - run.phaseStartMs) / 1000;
   run.phaseStartMs = t;
   run.phaseIdx++;
-  run.said30 = false;
+  resetPhaseCues();
   if (run.phaseIdx >= run.phases.length) { finishRun(true); return; }
   announcePhase();
   updateRecording();
@@ -1104,7 +1156,7 @@ async function finishRun(completed) {
   run.done = true;
   stopTimers();
   const totalMs = activeMs();
-  if (completed) speaker.say('Training beendet. Gut gemacht!');
+  if (completed) speaker.say('Training beendet. Gut gemacht!', { interrupt: false });
   gps.listeners.delete(onGpsPoint);
   gps.stop();
   screenLock.off();
@@ -1317,6 +1369,8 @@ async function start() {
   try {
     await seedIfNeeded();
     await loadBase();
+    speaker.setPreferred(await db.getMeta('voiceURI', null));
+    speechSynthesis?.addEventListener?.('voiceschanged', () => { if (state.tab === 'data') renderData(); });
     await render();
     checkInterruptedRun();
     navigator.storage?.persist?.().catch(() => {});
