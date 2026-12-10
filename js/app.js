@@ -1,5 +1,6 @@
 import * as db from './db.js';
-import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN } from './seed.js';
+import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN, INTERVAL_LEVELS, DEFAULT_INTERVAL_CONFIG } from './seed.js';
+import { Gps, Speaker, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, speakDur } from './run-engine.js';
 
 const APP_VERSION = '1.0.0';
 const BACKUP_SCHEMA = 1;
@@ -150,12 +151,21 @@ function newRecord(entry) {
     updatedAt: null,
     completedAt: null,
     strength: null,
-    // Laufdaten: werden ab Etappe 2 gefüllt. Herzfrequenz-Felder bleiben vorerst leer.
-    run: b.kind === 'run' ? {
-      distanceM: null, durationS: null, rpe: null,
-      avgHeartRate: null, maxHeartRate: null,
-      intervals: [], // { index, durationS, distanceM, avgHeartRate, maxHeartRate }
-    } : null,
+    // Laufdaten. Herzfrequenz-Felder sind vorgesehen, bleiben vorerst leer.
+    run: b.kind === 'run' ? emptyRun() : null,
+  };
+}
+
+function emptyRun() {
+  return {
+    distanceM: null, durationS: null, rpe: null,
+    avgHeartRate: null, maxHeartRate: null,
+    startedAt: null, endedAt: null,
+    config: null,      // Intervall-Einstellungen { warmupS, workS, restS, reps, cooldownS }
+    level: null,       // Index der Intervall-Stufe oder null (eigene Einstellung)
+    progressCounted: false,
+    track: [],         // [Breite, Länge, Sekunden seit Start]
+    intervals: [],     // { index, type, label, rep, plannedS, durationS, distanceM, avgHeartRate, maxHeartRate }
   };
 }
 
@@ -187,7 +197,7 @@ async function moveEntry(id, newDate) {
 function setTabbar() {
   document.querySelectorAll('#tabbar button').forEach(b => {
     const t = b.dataset.tab;
-    const active = t === state.tab || (state.tab === 'workout' && t === 'day');
+    const active = t === state.tab || (['workout', 'runprep', 'rundetail', 'recording'].includes(state.tab) && t === 'day');
     b.classList.toggle('active', active);
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
@@ -197,11 +207,17 @@ async function render() {
   setTabbar();
   view.classList.remove('has-footer');
   document.querySelector('.footer-bar')?.remove();
+  document.body.classList.toggle('recording', state.tab === 'recording');
+  if (state.tab !== 'runprep') { clearInterval(prepTimer); prepTimer = null; }
+  if (state.tab !== 'runprep' && state.tab !== 'recording' && !run && gps.active) gps.stop();
   if (state.tab === 'week') await renderWeek();
   else if (state.tab === 'day') await renderDay();
   else if (state.tab === 'workout') await renderWorkout();
   else if (state.tab === 'exercises') renderExercises();
   else if (state.tab === 'data') await renderData();
+  else if (state.tab === 'runprep') renderRunPrep();
+  else if (state.tab === 'recording') renderRecording();
+  else if (state.tab === 'rundetail') await renderRunDetail();
 }
 
 const dot = status => `<span class="dot ${status}" aria-label="${STATUS_LABEL[status]}">${status === 'erledigt' ? '✓' : status === 'verpasst' ? '✕' : ''}</span>`;
@@ -252,7 +268,8 @@ async function renderDay() {
       const n = e.rec?.strength?.exercises?.length ?? state.templates.get(b.templateId)?.items.length ?? 0;
       meta = `Krafttraining · ${n} Übungen`;
     } else {
-      meta = 'Laufen · Aufzeichnung folgt in einer späteren Version';
+      const r = e.rec?.run;
+      meta = r?.durationS ? runSummary(r) : (b.runType === 'interval' ? 'Laufen · Intervall-Trainer' : 'Laufen · GPS-Aufzeichnung');
     }
     const moved = e.originalDate !== e.date ? `<div class="meta">↪ verschoben von ${fmtShort(e.originalDate)}</div>` : '';
     let primary;
@@ -260,8 +277,8 @@ async function renderDay() {
       primary = `<button class="btn primary" data-action="open-workout" data-id="${e.id}">${e.status === 'erledigt' ? 'Ansehen / ändern' : 'Training starten'}</button>`;
     } else {
       primary = e.status === 'erledigt'
-        ? `<button class="btn soft" data-action="status" data-status="geplant" data-id="${e.id}">✓ Erledigt – rückgängig</button>`
-        : `<button class="btn primary" data-action="status" data-status="erledigt" data-id="${e.id}">Abhaken</button>`;
+        ? `<button class="btn soft" data-action="open-rundetail" data-id="${e.id}">Ansehen</button>`
+        : `<button class="btn primary" data-action="open-runprep" data-id="${e.id}">${b.runType === 'interval' ? 'Starten' : 'Lauf starten'}</button>`;
     }
     return `<section class="card">
       <div class="card-top"><div><h2>${esc(e.title)}</h2><div class="meta">${meta}</div>${moved}</div>
@@ -750,6 +767,7 @@ document.addEventListener('click', async e => {
 
 view.addEventListener('input', e => {
   const inp = e.target;
+  if (inp.dataset.cfg) { onConfigSlider(inp); return; }
   if (!state.workout || inp.dataset.ei === undefined) return;
   const ex = state.workout.rec.strength.exercises[+inp.dataset.ei];
   const set = ex?.sets[+inp.dataset.si];
@@ -769,8 +787,529 @@ view.addEventListener('change', e => {
 
 // Beim Verlassen der App sofort speichern
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') saveWorkoutDraft();
-  else if (state.tab === 'week' || state.tab === 'day') render(); // Datum kann sich geändert haben
+  if (document.visibilityState === 'hidden') { saveWorkoutDraft(); if (run) snapshotRun(); }
+  else {
+    screenLock.refresh();
+    if (run) tick();
+    else if (state.tab === 'week' || state.tab === 'day') render(); // Datum kann sich geändert haben
+  }
+});
+
+// ---------------------------------------------------------------- Laufen + Intervalle
+const gps = new Gps();
+const speaker = new Speaker();
+const screenLock = new ScreenLock();
+let prepTimer = null;
+let run = null;        // laufende Aufzeichnung
+let tickTimer = null;
+let snapTimer = null;
+
+function runSummary(r) {
+  const parts = [];
+  if (r.distanceM) parts.push(`${fmtKm(r.distanceM)} km`);
+  if (r.durationS) parts.push(fmtDur(r.durationS));
+  const p = paceOf(r.distanceM, r.durationS);
+  if (p) parts.push(`${fmtPace(p)} /km`);
+  if (r.rpe) parts.push(`RPE ${r.rpe}`);
+  return parts.join(' · ') || 'Keine Daten';
+}
+
+const levelText = L => `${L.reps} × ${fmtSlider(L.workS)} / ${fmtSlider(L.restS)} Pause`;
+const levelIndexOf = c => INTERVAL_LEVELS.findIndex(L => L.workS === c.workS && L.restS === c.restS && L.reps === c.reps);
+
+function levelConfig(i, base = DEFAULT_INTERVAL_CONFIG) {
+  const L = INTERVAL_LEVELS[i];
+  return { warmupS: base.warmupS, cooldownS: base.cooldownS, workS: L.workS, restS: L.restS, reps: L.reps };
+}
+
+async function openRunPrep(id) {
+  const entry = await loadEntry(id);
+  if (!entry) return;
+  const interval = entry.block.runType === 'interval';
+  const progress = await db.getMeta('intervalProgress', { level: 0, count: 0 });
+  const last = await db.getMeta('intervalConfig', null);
+  state.runPrep = { entry, interval, progress, config: interval ? levelConfig(progress.level, last ?? DEFAULT_INTERVAL_CONFIG) : null };
+  state.tab = 'runprep';
+  gps.start();
+  await render();
+  window.scrollTo(0, 0);
+}
+
+const SLIDERS = [
+  { key: 'workS', label: 'Belastung', min: 15, max: 300, step: 15, fmt: fmtSlider },
+  { key: 'restS', label: 'Pause', min: 30, max: 300, step: 15, fmt: fmtSlider },
+  { key: 'reps', label: 'Wiederholungen', min: 1, max: 12, step: 1, fmt: v => `${v} ×` },
+  { key: 'warmupS', label: 'Einlaufen', min: 0, max: 1200, step: 60, fmt: v => v ? `${v / 60} min` : 'aus' },
+  { key: 'cooldownS', label: 'Auslaufen', min: 0, max: 1200, step: 60, fmt: v => v ? `${v / 60} min` : 'aus' },
+];
+
+function renderRunPrep() {
+  const p = state.runPrep;
+  if (!p) { state.tab = 'day'; return render(); }
+  let body = '';
+  if (p.interval) {
+    const c = p.config;
+    const cur = levelIndexOf(c);
+    body = `
+      <section class="card">
+        <h2>Stufe</h2>
+        <div class="meta">Aktuell: ${INTERVAL_LEVELS[p.progress.level].name} · ${p.progress.count} von 3 Einheiten mit RPE ≤ 7</div>
+        <div class="levels">${INTERVAL_LEVELS.map((L, i) => `<button class="btn lvl${i === cur ? ' current' : ''}" data-action="pick-level" data-i="${i}">
+          <b>${i + 1}</b><span>${L.reps}×${L.workS / 60}/${L.restS / 60}</span></button>`).join('')}</div>
+        <p class="info" id="lvl-hint">${cur >= 0 ? `${INTERVAL_LEVELS[cur].name}: ${levelText(INTERVAL_LEVELS[cur])}` : 'Eigene Einstellung – zählt nicht für die Stufen-Steigerung.'}</p>
+      </section>
+      <section class="card">
+        ${SLIDERS.map(sl => `<div class="slider">
+          <div class="slider-top"><label for="cfg-${sl.key}">${sl.label}</label><b id="val-${sl.key}">${sl.fmt(c[sl.key])}</b></div>
+          <input type="range" id="cfg-${sl.key}" data-cfg="${sl.key}" min="${sl.min}" max="${sl.max}" step="${sl.step}" value="${c[sl.key]}">
+        </div>`).join('')}
+        <div class="total">Gesamtdauer <b id="cfg-total">${fmtDur(totalDuration(c))} min</b></div>
+      </section>`;
+  }
+  view.innerHTML = `
+    <div class="head"><button class="btn plain icon" data-action="close-runprep" aria-label="Zurück">‹</button>
+      <h1 class="small">${esc(p.entry.title)}</h1></div>
+    <p class="gps-line"><span class="gps-dot" id="gps-dot"></span><span id="gps-status">GPS wird gesucht …</span></p>
+    ${body}
+    <div class="info"><p>Kopfhörer verbinden und die App während des Laufs geöffnet lassen – das Display bleibt an. Bei gesperrtem Bildschirm pausieren iPhone-Web-Apps GPS und Ansagen.</p></div>`;
+  view.classList.add('has-footer');
+  const bar = document.createElement('div');
+  bar.className = 'footer-bar';
+  bar.innerHTML = `<button class="btn primary" data-action="run-start">Start</button>`;
+  document.body.appendChild(bar);
+  updateGpsLine();
+  clearInterval(prepTimer);
+  prepTimer = setInterval(updateGpsLine, 1000);
+}
+
+function updateGpsLine() {
+  const st = gps.status();
+  const t = document.getElementById('gps-status');
+  const d = document.getElementById('gps-dot');
+  if (t) t.textContent = st.text;
+  if (d) d.classList.toggle('ok', st.ok);
+}
+
+function onConfigSlider(inp) {
+  const c = state.runPrep.config;
+  const key = inp.dataset.cfg;
+  c[key] = Number(inp.value);
+  const sl = SLIDERS.find(x => x.key === key);
+  document.getElementById(`val-${key}`).textContent = sl.fmt(c[key]);
+  document.getElementById('cfg-total').textContent = `${fmtDur(totalDuration(c))} min`;
+  const cur = levelIndexOf(c);
+  document.querySelectorAll('.lvl').forEach((b, i) => b.classList.toggle('current', i === cur));
+  document.getElementById('lvl-hint').textContent = cur >= 0
+    ? `${INTERVAL_LEVELS[cur].name}: ${levelText(INTERVAL_LEVELS[cur])}`
+    : 'Eigene Einstellung – zählt nicht für die Stufen-Steigerung.';
+}
+
+// ---- Aufzeichnung
+const activeMs = () => run.activeMs + (run.runningSince ? Date.now() - run.runningSince : 0);
+
+function startRun() {
+  const p = state.runPrep;
+  const phases = p.interval ? buildPhases(p.config) : [];
+  if (p.interval && !phases.length) { toast('Bitte mindestens ein Intervall einstellen'); return; }
+  run = {
+    entryId: p.entry.id, title: p.entry.title, interval: p.interval, config: p.config ? { ...p.config } : null,
+    phases, phaseIdx: 0, phaseStartMs: 0, phaseDist: phases.map(() => 0), phaseDurs: phases.map(() => 0), said30: false,
+    startedAt: Date.now(), activeMs: 0, runningSince: Date.now(),
+    distanceM: 0, track: [], lastPt: null, recent: [],
+  };
+  if (p.interval) db.setMeta('intervalConfig', p.config);
+  gps.start();
+  gps.listeners.add(onGpsPoint);
+  screenLock.on();
+  // Die erste Ansage muss direkt nach dem Tippen kommen (iOS gibt Ton sonst nicht frei)
+  if (run.interval) announcePhase(); else speaker.say('Los geht’s.');
+  state.tab = 'recording';
+  render();
+  tickTimer = setInterval(tick, 250);
+  snapTimer = setInterval(snapshotRun, 5000);
+}
+
+function onGpsPoint(pt) {
+  if (!run || !run.runningSince) return;
+  if (pt.acc > 30) return; // zu ungenau
+  const tS = Math.round((pt.t - run.startedAt) / 1000);
+  if (!run.lastPt) { run.lastPt = pt; run.track.push([+pt.lat.toFixed(6), +pt.lon.toFixed(6), tS]); return; }
+  const d = haversine(run.lastPt, pt);
+  const dt = (pt.t - run.lastPt.t) / 1000;
+  if (d < Math.max(3, pt.acc / 2)) return;          // GPS-Zittern ignorieren
+  if (dt > 0 && d / dt > 12) { run.lastPt = pt; return; } // Sprung (> 43 km/h) ignorieren
+  run.distanceM += d;
+  if (run.interval && run.phaseIdx < run.phases.length) run.phaseDist[run.phaseIdx] += d;
+  run.lastPt = pt;
+  run.track.push([+pt.lat.toFixed(6), +pt.lon.toFixed(6), tS]);
+  const now = activeMs();
+  run.recent.push({ ms: now, dist: run.distanceM });
+  while (run.recent.length > 2 && now - run.recent[0].ms > 30000) run.recent.shift();
+}
+
+function announcePhase() {
+  const p = run.phases[run.phaseIdx];
+  if (!p) return;
+  const d = speakDur(p.dur);
+  let text;
+  if (p.type === 'warmup') text = `Einlaufen. ${d}.`;
+  else if (p.type === 'cooldown') text = `Auslaufen. ${d}.`;
+  else if (p.type === 'rest') text = `Pause. ${d}.`;
+  else if (p.rep === run.config.reps && run.config.reps > 1) text = `Letztes Intervall. Belastung, ${d}.`;
+  else text = `Intervall ${p.rep} von ${run.config.reps}. Belastung, ${d}.`;
+  speaker.say(text);
+}
+
+function tick() {
+  if (!run || run.done) return;
+  const t = activeMs();
+  if (run.interval) {
+    let advanced = false;
+    while (run.phaseIdx < run.phases.length && t - run.phaseStartMs >= run.phases[run.phaseIdx].dur * 1000) {
+      run.phaseDurs[run.phaseIdx] = run.phases[run.phaseIdx].dur;
+      run.phaseStartMs += run.phases[run.phaseIdx].dur * 1000;
+      run.phaseIdx++;
+      run.said30 = false;
+      advanced = true;
+    }
+    if (run.phaseIdx >= run.phases.length) { finishRun(true); return; }
+    if (advanced) announcePhase();
+    const remaining = run.phases[run.phaseIdx].dur * 1000 - (t - run.phaseStartMs);
+    if (!run.said30 && remaining <= 30000) {
+      run.said30 = true;
+      if (run.phases[run.phaseIdx].dur >= 60 && remaining > 27000) speaker.say('Noch 30 Sekunden.');
+    }
+  }
+  updateRecording();
+}
+
+function renderRecording() {
+  if (!run) { state.tab = 'day'; return render(); }
+  view.innerHTML = `
+    <div class="rec" id="rec">
+      <div class="rec-top"><span class="gps-line small"><span class="gps-dot" id="gps-dot"></span><span id="gps-status"></span></span></div>
+      <div class="rec-title">${esc(run.title)}</div>
+      ${run.interval ? `<div class="phase-name" id="r-phase"></div>` : '<div class="phase-name">Zeit</div>'}
+      <div class="bigtime" id="r-big">0:00</div>
+      ${run.interval ? `<div class="pbar"><div id="r-bar"></div></div><div class="next" id="r-next"></div>` : ''}
+      <div class="stats">
+        <div><b id="r-s1">0:00</b><small id="r-l1">${run.interval ? 'Gesamt' : 'Distanz km'}</small></div>
+        <div><b id="r-s2">0,00</b><small id="r-l2">${run.interval ? 'Distanz km' : 'Ø Pace /km'}</small></div>
+        <div><b id="r-s3">–:––</b><small id="r-l3">${run.interval ? 'Pace Phase' : 'Pace aktuell'}</small></div>
+      </div>
+      <div class="rec-actions">
+        <button class="btn big" data-action="run-pause" id="r-pause">Pause</button>
+        <div class="rec-row">
+          ${run.interval ? '<button class="btn" data-action="run-skip">Phase überspringen</button>' : ''}
+          <button class="btn danger" data-action="run-stop">Beenden</button>
+        </div>
+      </div>
+    </div>`;
+  updateRecording();
+}
+
+function updateRecording() {
+  const el = id => document.getElementById(id);
+  if (!run || !el('r-big')) return;
+  const t = activeMs();
+  updateGpsLine();
+  const paused = !run.runningSince;
+  el('r-pause').textContent = paused ? 'Weiter' : 'Pause';
+  el('rec').classList.toggle('paused', paused);
+  const recentPace = run.recent.length >= 2
+    ? paceOf(run.recent.at(-1).dist - run.recent[0].dist, (run.recent.at(-1).ms - run.recent[0].ms) / 1000) : null;
+  if (run.interval) {
+    const p = run.phases[run.phaseIdx];
+    const inPhase = t - run.phaseStartMs;
+    el('rec').dataset.phase = p.type;
+    el('r-phase').textContent = paused ? `${p.label} – pausiert` : p.label;
+    el('r-big').textContent = fmtDur(Math.ceil((p.dur * 1000 - inPhase) / 1000));
+    el('r-bar').style.width = `${Math.min(100, inPhase / (p.dur * 10))}%`;
+    const nx = run.phases[run.phaseIdx + 1];
+    el('r-next').textContent = nx ? `Danach: ${nx.label} · ${fmtSlider(nx.dur)}` : 'Danach: geschafft!';
+    el('r-s1').textContent = fmtDur(t / 1000);
+    el('r-s2').textContent = fmtKm(run.distanceM);
+    el('r-s3').textContent = fmtPace(paceOf(run.phaseDist[run.phaseIdx], inPhase / 1000));
+  } else {
+    el('r-big').textContent = fmtDur(t / 1000);
+    el('r-s1').textContent = fmtKm(run.distanceM);
+    el('r-s2').textContent = fmtPace(paceOf(run.distanceM, t / 1000));
+    el('r-s3').textContent = fmtPace(recentPace);
+  }
+}
+
+function togglePause() {
+  if (!run) return;
+  if (run.runningSince) {
+    run.activeMs = activeMs();
+    run.runningSince = null;
+    speaker.say('Pausiert.');
+  } else {
+    run.runningSince = Date.now();
+    run.lastPt = null;
+    run.recent = [];
+    speaker.say('Weiter.');
+  }
+  updateRecording();
+}
+
+function skipPhase() {
+  if (!run?.interval) return;
+  const t = activeMs();
+  run.phaseDurs[run.phaseIdx] = (t - run.phaseStartMs) / 1000;
+  run.phaseStartMs = t;
+  run.phaseIdx++;
+  run.said30 = false;
+  if (run.phaseIdx >= run.phases.length) { finishRun(true); return; }
+  announcePhase();
+  updateRecording();
+}
+
+function snapshotRun() {
+  if (!run || run.done) return;
+  const { lastPt, recent, ...rest } = run;
+  db.setMeta('activeRun', { ...rest, activeMs: activeMs(), runningSince: null, savedAt: Date.now() }).catch(() => {});
+}
+
+function stopTimers() {
+  clearInterval(tickTimer); clearInterval(snapTimer);
+  tickTimer = snapTimer = null;
+}
+
+function buildRunResult(r, totalMs) {
+  const intervals = [];
+  if (r.interval) {
+    const last = Math.min(r.phaseIdx, r.phases.length - 1);
+    for (let i = 0; i <= last; i++) {
+      const p = r.phases[i];
+      const dur = i < r.phaseIdx ? r.phaseDurs[i] : (totalMs - r.phaseStartMs) / 1000;
+      if (dur < 1) continue;
+      intervals.push({
+        index: i + 1, type: p.type, label: p.label, rep: p.rep ?? null, plannedS: p.dur,
+        durationS: Math.round(dur), distanceM: Math.round(r.phaseDist[i]),
+        avgHeartRate: null, maxHeartRate: null,
+      });
+    }
+  }
+  const lvl = r.interval ? levelIndexOf(r.config) : -1;
+  return {
+    distanceM: Math.round(r.distanceM), durationS: Math.round(totalMs / 1000),
+    startedAt: new Date(r.startedAt).toISOString(), endedAt: new Date().toISOString(),
+    track: r.track, config: r.config, level: lvl >= 0 ? lvl : null, intervals,
+  };
+}
+
+async function finishRun(completed) {
+  if (!run || run.done) return;
+  run.done = true;
+  stopTimers();
+  const totalMs = activeMs();
+  if (completed) speaker.say('Training beendet. Gut gemacht!');
+  gps.listeners.delete(onGpsPoint);
+  gps.stop();
+  screenLock.off();
+  const result = buildRunResult(run, totalMs);
+  const id = run.entryId;
+  run = null;
+  await db.del('meta', 'activeRun');
+  await saveRunResult(id, result);
+}
+
+async function discardRun() {
+  stopTimers();
+  gps.listeners.delete(onGpsPoint);
+  gps.stop();
+  screenLock.off();
+  speechSynthesis?.cancel?.();
+  run = null;
+  await db.del('meta', 'activeRun');
+  state.tab = 'day';
+  toast('Lauf verworfen');
+  await render();
+}
+
+async function saveRunResult(id, result) {
+  const entry = await loadEntry(id);
+  if (!entry) return;
+  const rec = entry.rec ?? newRecord(entry);
+  rec.run = { ...emptyRun(), ...(rec.run || {}), ...result, rpe: null, progressCounted: false };
+  rec.status = 'erledigt';
+  rec.completedAt = new Date().toISOString();
+  await saveRecord(rec);
+  state.detailId = id;
+  state.tab = 'rundetail';
+  await render();
+  openRpeSheet(id, true);
+}
+
+// ---- RPE + Stufen
+const RPE_HINT = { 1: 'sehr leicht', 3: 'leicht', 5: 'mittel', 7: 'hart', 9: 'sehr hart', 10: 'maximal' };
+
+function openRpeSheet(id, afterRun = false) {
+  openSheet(`<div class="sheet-inner">
+    <h2>Wie anstrengend war es?</h2>
+    <p class="sub">RPE: 1 = sehr leicht · 10 = maximal</p>
+    <div class="rpe">${Array.from({ length: 10 }, (_, i) => `<button class="btn rpe-${i + 1}" data-action="rpe" data-v="${i + 1}">${i + 1}</button>`).join('')}</div>
+    <div class="rpe-legend"><span>leicht</span><span>mittel</span><span>hart</span><span>maximal</span></div>
+    <button class="btn plain block" data-action="sheet-close" style="margin-top:10px">${afterRun ? 'Später eintragen' : 'Abbrechen'}</button>
+  </div>`, {
+    rpe: async el => {
+      const v = +el.dataset.v;
+      const rec = await db.get('sessions', id);
+      if (!rec?.run) { closeSheet(); return; }
+      rec.run.rpe = v;
+      const ask = await countProgress(rec);
+      await saveRecord(rec);
+      closeSheet();
+      await render();
+      if (ask) openLevelUpSheet();
+    },
+  });
+}
+
+// Zählt eine Intervall-Einheit für die Stufen-Steigerung (einmal pro Einheit).
+async function countProgress(rec) {
+  if (rec.runType !== 'interval' || rec.run.progressCounted || rec.run.level === null || rec.run.rpe === null) return false;
+  const progress = await db.getMeta('intervalProgress', { level: 0, count: 0 });
+  if (rec.run.level !== progress.level) return false;
+  rec.run.progressCounted = true;
+  if (rec.run.rpe <= 7) progress.count++;
+  else if (rec.run.rpe >= 9) progress.count = 0;
+  await db.setMeta('intervalProgress', progress);
+  return progress.count >= 3 && progress.level < INTERVAL_LEVELS.length - 1;
+}
+
+async function openLevelUpSheet() {
+  const progress = await db.getMeta('intervalProgress', { level: 0, count: 0 });
+  const cur = INTERVAL_LEVELS[progress.level], next = INTERVAL_LEVELS[progress.level + 1];
+  openSheet(`<div class="sheet-inner">
+    <h2>Steigern?</h2>
+    <p class="sub">Du hast ${progress.count} Einheiten auf ${cur.name} mit RPE ≤ 7 geschafft.</p>
+    <section class="card" style="background:var(--card-2)"><b>${next.name}</b><div class="meta">${levelText(next)}</div></section>
+    <div class="actions">
+      <button class="btn" data-action="lvl-no">Noch nicht</button>
+      <button class="btn primary" data-action="lvl-yes">Ja, steigern</button>
+    </div></div>`, {
+    'lvl-yes': async () => {
+      await db.setMeta('intervalProgress', { level: progress.level + 1, count: 0 });
+      closeSheet(); toast(`Nächstes Mal: ${next.name}`);
+    },
+    'lvl-no': () => closeSheet(),
+  });
+}
+
+// ---- Detailansicht
+async function renderRunDetail() {
+  const entry = await loadEntry(state.detailId);
+  if (!entry) { state.tab = 'day'; return render(); }
+  const r = entry.rec?.run;
+  const has = r?.durationS;
+  const pace = has ? paceOf(r.distanceM, r.durationS) : null;
+  const rows = (r?.intervals || []).filter(x => x.type !== 'rest').map(x => `<tr class="${x.type}">
+      <td>${x.type === 'work' ? x.rep : x.type === 'warmup' ? 'Ein' : 'Aus'}</td>
+      <td>${fmtDur(x.durationS)}</td><td>${x.distanceM} m</td><td>${fmtPace(paceOf(x.distanceM, x.durationS))}</td></tr>`).join('');
+  view.innerHTML = `
+    <div class="head"><button class="btn plain icon" data-action="close-rundetail" aria-label="Zurück">‹</button>
+      <h1 class="small">${esc(entry.title)}</h1><span class="badge ${entry.status}">${STATUS_LABEL[entry.status]}</span></div>
+    <p class="sub">${fmtShort(entry.date)}${r?.startedAt ? ` · ${new Date(r.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''}</p>
+    ${has ? `<div class="statgrid">
+      <div><b>${fmtKm(r.distanceM)}</b><small>km</small></div>
+      <div><b>${fmtDur(r.durationS)}</b><small>Zeit</small></div>
+      <div><b>${fmtPace(pace)}</b><small>Ø Pace /km</small></div>
+      <div><b>${r.rpe ?? '–'}</b><small>RPE</small></div>
+    </div>` : '<section class="card"><h2>Keine Aufzeichnung</h2><div class="meta">Du kannst Distanz und Zeit von Hand eintragen.</div></section>'}
+    ${rows ? `<section class="card"><h2>Intervalle</h2>
+      <table class="itable"><thead><tr><th>#</th><th>Zeit</th><th>Distanz</th><th>Pace</th></tr></thead><tbody>${rows}</tbody></table></section>` : ''}
+    <div class="actions">
+      ${has ? `<button class="btn" data-action="rpe-edit" data-id="${entry.id}">${r.rpe ? 'RPE ändern' : 'RPE eintragen'}</button>` : ''}
+      <button class="btn" data-action="run-edit" data-id="${entry.id}">Werte bearbeiten</button>
+    </div>`;
+}
+
+function parseDuration(v) {
+  const t = String(v).trim();
+  if (!t) return null;
+  const parts = t.split(':').map(Number);
+  if (parts.some(n => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 1) return Math.round(parts[0] * 60); // nur Minuten
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+async function openRunEdit(id) {
+  const entry = await loadEntry(id);
+  const r = entry?.rec?.run;
+  openSheet(`<form class="sheet-inner">
+    <h2>Werte bearbeiten</h2>
+    <label class="lbl" for="re-dist">Distanz in km</label>
+    <input id="re-dist" class="text-input" inputmode="decimal" autocomplete="off" value="${r?.distanceM ? fmtKm(r.distanceM) : ''}" placeholder="z. B. 5,2">
+    <label class="lbl" for="re-time">Zeit (Minuten:Sekunden oder Std:Min:Sek)</label>
+    <input id="re-time" class="text-input" inputmode="numeric" autocomplete="off" value="${r?.durationS ? fmtDur(r.durationS) : ''}" placeholder="z. B. 32:15">
+    <div class="actions">
+      <button type="button" class="btn" data-action="sheet-close">Abbrechen</button>
+      <button type="submit" class="btn primary">Speichern</button>
+    </div></form>`, {
+    submit: async () => {
+      const km = parseNum(sheet.querySelector('#re-dist').value);
+      const dur = parseDuration(sheet.querySelector('#re-time').value);
+      const e2 = await loadEntry(id);
+      const rec = e2.rec ?? newRecord(e2);
+      rec.run = { ...emptyRun(), ...(rec.run || {}) };
+      rec.run.distanceM = km === null ? null : Math.round(km * 1000);
+      rec.run.durationS = dur;
+      if (dur) { rec.status = 'erledigt'; rec.completedAt = rec.completedAt ?? new Date().toISOString(); }
+      await saveRecord(rec);
+      closeSheet(); toast('Gespeichert'); await render();
+    },
+  });
+}
+
+// ---- Unterbrochener Lauf (App wurde während der Aufzeichnung geschlossen)
+async function checkInterruptedRun() {
+  const snap = await db.getMeta('activeRun');
+  if (!snap) return;
+  const r = { ...snap };
+  openSheet(`<div class="sheet-inner">
+    <h2>Unterbrochener Lauf</h2>
+    <p class="sub">${esc(r.title)} vom ${fmtShort(iso(new Date(r.startedAt)))} · ${fmtKm(r.distanceM)} km · ${fmtDur(r.activeMs / 1000)}</p>
+    <p class="info">Die App wurde während der Aufzeichnung geschlossen. Bisherige Daten speichern?</p>
+    <div class="actions">
+      <button class="btn" data-action="ir-drop">Verwerfen</button>
+      <button class="btn primary" data-action="ir-save">Speichern</button>
+    </div></div>`, {
+    'ir-save': async () => {
+      closeSheet();
+      await db.del('meta', 'activeRun');
+      await saveRunResult(r.entryId, buildRunResult(r, r.activeMs));
+    },
+    'ir-drop': async () => { await db.del('meta', 'activeRun'); closeSheet(); toast('Verworfen'); },
+  });
+}
+
+Object.assign(actions, {
+  'open-runprep': el => openRunPrep(el.dataset.id),
+  'close-runprep': () => { state.runPrep = null; state.tab = 'day'; return render(); },
+  'pick-level': el => { state.runPrep.config = levelConfig(+el.dataset.i, state.runPrep.config); return render(); },
+  'run-start': () => startRun(),
+  'run-pause': () => togglePause(),
+  'run-skip': () => skipPhase(),
+  'run-stop': () => {
+    openSheet(`<div class="sheet-inner">
+      <h2>Lauf beenden?</h2>
+      <p class="sub">${fmtKm(run.distanceM)} km · ${fmtDur(activeMs() / 1000)}</p>
+      <button class="btn primary block" data-action="stop-save" style="margin-top:8px">Beenden und speichern</button>
+      <button class="btn block" data-action="sheet-close" style="margin-top:8px">Weiterlaufen</button>
+      <button class="btn plain danger block" data-action="stop-drop" style="margin-top:8px">Verwerfen</button>
+    </div>`, {
+      'stop-save': async () => { closeSheet(); await finishRun(false); },
+      'stop-drop': async () => { if (confirm('Aufzeichnung wirklich verwerfen?')) { closeSheet(); await discardRun(); } },
+    });
+  },
+  'open-rundetail': el => { state.detailId = el.dataset.id; state.tab = 'rundetail'; window.scrollTo(0, 0); return render(); },
+  'close-rundetail': () => { state.tab = 'day'; return render(); },
+  'rpe-edit': el => openRpeSheet(el.dataset.id),
+  'run-edit': el => openRunEdit(el.dataset.id),
 });
 
 // ---------------------------------------------------------------- Start
@@ -779,6 +1318,7 @@ async function start() {
     await seedIfNeeded();
     await loadBase();
     await render();
+    checkInterruptedRun();
     navigator.storage?.persist?.().catch(() => {});
   } catch (err) {
     console.error(err);

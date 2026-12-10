@@ -54,3 +54,13 @@ export const SEED_PLAN = [
   [],
   [{ key: 'long-run', kind: 'run', runType: 'long', title: 'Long Run' }],
 ];
+
+// Intervall-Stufen. Nach 3 Einheiten auf einer Stufe mit RPE ≤ 7 fragt die App „Steigern?“.
+export const INTERVAL_LEVELS = [
+  { name: 'Stufe 1', workS: 60, restS: 120, reps: 6 },
+  { name: 'Stufe 2', workS: 60, restS: 120, reps: 8 },
+  { name: 'Stufe 3', workS: 120, restS: 120, reps: 6 },
+  { name: 'Stufe 4', workS: 240, restS: 180, reps: 4 },
+];
+
+export const DEFAULT_INTERVAL_CONFIG = { warmupS: 600, cooldownS: 300 };

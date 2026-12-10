@@ -1,0 +1,143 @@
+// Bausteine fürs Laufen: GPS, Sprachansagen, Display-an, Intervall-Phasen, Formatierung.
+
+// ---------------------------------------------------------------- Formatierung
+export function fmtDur(totalS) {
+  const s = Math.max(0, Math.round(totalS));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+}
+
+// Sekunden pro km → "5:29"
+export function fmtPace(secPerKm) {
+  if (!secPerKm || !Number.isFinite(secPerKm) || secPerKm > 3600) return '–:––';
+  const s = Math.round(secPerKm);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function paceOf(distanceM, durationS) {
+  return distanceM > 20 && durationS > 0 ? durationS / (distanceM / 1000) : null;
+}
+
+export function fmtKm(m) {
+  return ((m || 0) / 1000).toFixed(2).replace('.', ',');
+}
+
+// Dauer für Anzeige an Reglern: 90 → "1:30 min", 45 → "45 s"
+export function fmtSlider(s) {
+  if (s < 60) return `${s} s`;
+  return s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : `${s / 60} min`;
+}
+
+// Dauer zum Vorlesen: 90 → "1 Minute 30 Sekunden"
+export function speakDur(s) {
+  const m = Math.floor(s / 60), sec = s % 60;
+  const parts = [];
+  if (m) parts.push(m === 1 ? '1 Minute' : `${m} Minuten`);
+  if (sec) parts.push(`${sec} Sekunden`);
+  return parts.join(' ') || '0 Sekunden';
+}
+
+// ---------------------------------------------------------------- Intervall-Phasen
+// config: { warmupS, workS, restS, reps, cooldownS }
+export function buildPhases(c) {
+  const p = [];
+  if (c.warmupS > 0) p.push({ type: 'warmup', label: 'Einlaufen', dur: c.warmupS });
+  for (let i = 1; i <= c.reps; i++) {
+    p.push({ type: 'work', label: `Belastung ${i}/${c.reps}`, dur: c.workS, rep: i });
+    if (i < c.reps && c.restS > 0) p.push({ type: 'rest', label: `Pause ${i}/${c.reps - 1}`, dur: c.restS, rep: i });
+  }
+  if (c.cooldownS > 0) p.push({ type: 'cooldown', label: 'Auslaufen', dur: c.cooldownS });
+  return p;
+}
+
+export function totalDuration(c) {
+  return buildPhases(c).reduce((a, p) => a + p.dur, 0);
+}
+
+// ---------------------------------------------------------------- Entfernung
+export function haversine(a, b) {
+  const R = 6371000, toRad = x => x * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat), dLon = toRad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// ---------------------------------------------------------------- GPS
+// Liefert gefilterte Positionen. onPoint(point, accepted) wird bei jedem Fix aufgerufen.
+export class Gps {
+  constructor() { this.watchId = null; this.accuracy = null; this.error = null; this.lastFixAt = 0; this.listeners = new Set(); }
+  get active() { return this.watchId !== null; }
+  start() {
+    if (this.watchId !== null) return;
+    if (!('geolocation' in navigator)) { this.error = 'Dieses Gerät bietet kein GPS an.'; return; }
+    this.error = null;
+    this.watchId = navigator.geolocation.watchPosition(
+      pos => {
+        this.error = null;
+        this.accuracy = pos.coords.accuracy;
+        this.lastFixAt = Date.now();
+        const pt = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy, t: Date.now() };
+        this.listeners.forEach(fn => fn(pt));
+      },
+      err => {
+        this.error = err.code === 1
+          ? 'Kein Zugriff auf den Standort. Bitte in den iPhone-Einstellungen erlauben.'
+          : 'GPS-Signal wird gesucht …';
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
+    );
+  }
+  stop() {
+    if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+    this.watchId = null;
+    this.accuracy = null;
+  }
+  // Text für die Statuszeile
+  status() {
+    if (this.error) return { ok: false, text: this.error };
+    if (!this.accuracy || Date.now() - this.lastFixAt > 15000) return { ok: false, text: 'GPS wird gesucht …' };
+    const a = Math.round(this.accuracy);
+    if (a <= 15) return { ok: true, text: `GPS gut (± ${a} m)` };
+    if (a <= 30) return { ok: true, text: `GPS mittel (± ${a} m)` };
+    return { ok: false, text: `GPS schwach (± ${a} m)` };
+  }
+}
+
+// ---------------------------------------------------------------- Sprachansagen
+export class Speaker {
+  constructor() { this.voice = null; this.enabled = 'speechSynthesis' in window; this.pickVoice(); }
+  pickVoice() {
+    if (!this.enabled) return;
+    const choose = () => {
+      const voices = speechSynthesis.getVoices();
+      this.voice = voices.find(v => v.lang === 'de-DE' && v.localService) || voices.find(v => v.lang?.startsWith('de')) || null;
+    };
+    choose();
+    speechSynthesis.addEventListener?.('voiceschanged', choose);
+  }
+  say(text, { interrupt = true } = {}) {
+    if (!this.enabled) return;
+    if (interrupt) speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'de-DE';
+    if (this.voice) u.voice = this.voice;
+    u.rate = 1.0;
+    speechSynthesis.speak(u);
+  }
+}
+
+// ---------------------------------------------------------------- Display bleibt an
+export class ScreenLock {
+  constructor() { this.lock = null; this.wanted = false; }
+  async on() {
+    this.wanted = true;
+    try { if ('wakeLock' in navigator && !this.lock) { this.lock = await navigator.wakeLock.request('screen'); this.lock.addEventListener('release', () => { this.lock = null; }); } } catch { /* nicht unterstützt */ }
+  }
+  async off() {
+    this.wanted = false;
+    try { await this.lock?.release(); } catch { /* egal */ }
+    this.lock = null;
+  }
+  // nach Rückkehr in die App erneut anfordern
+  refresh() { if (this.wanted && !this.lock && document.visibilityState === 'visible') this.on(); }
+}
