@@ -122,8 +122,10 @@ export class Speaker {
   germanVoices() {
     if (!this.enabled) return [];
     const score = v => (GOOD.test(v.name) ? 0 : 10) + (v.lang === 'de-DE' ? 0 : 1) + (NOVELTY.test(v.name) ? 50 : 0);
+    const seen = new Set();
     return speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('de'))
-      .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name));
+      .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name))
+      .filter(v => { const k = `${v.name}|${v.lang}`; if (seen.has(k)) return false; seen.add(k); return true; });
   }
   choose() {
     const voices = this.germanVoices();

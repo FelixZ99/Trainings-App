@@ -582,7 +582,7 @@ async function renderData() {
         <select id="voice-pick" class="text-input">${voices.map(v => `<option value="${esc(v.voiceURI)}"${v.voiceURI === curVoice ? ' selected' : ''}>${esc(v.name)}${v.lang !== 'de-DE' ? ` (${esc(v.lang)})` : ''}</option>`).join('')}</select>`
         : '<div class="meta">Stimmen werden geladen … Seite ggf. neu öffnen.</div>'}
       <div class="actions"><button class="btn" data-action="voice-test">▶ Probe hören</button></div>
-      <div class="info"><p>Natürlicher klingen die Stimmen mit „Erweitert“ oder „Premium“. So lädst du eine: iPhone-<b>Einstellungen → Bedienungshilfen → Lesen &amp; Sprechen → Stimmen → Deutsch</b> (bei älteren iOS-Versionen „Gesprochene Inhalte“) → z. B. „Anna (Premium)“ oder „Helena (Erweitert)“ antippen und laden. Danach die App ganz schließen und neu öffnen und die Stimme hier auswählen.</p></div>
+      <div class="info"><p>Hier erscheinen nur die Stimmen, die Safari für Web-Apps freigibt – meist die eingebauten Standardstimmen. Siri-Stimmen und nachgeladene Stimmen („erweitert“, „premium“) lässt Apple für Web-Apps in der Regel nicht zu.</p></div>
     </section>`;
   view.innerHTML = `<div class="head"><h1>Einstellungen</h1></div>
     ${voiceCard}
