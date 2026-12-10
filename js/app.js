@@ -1,6 +1,6 @@
 import * as db from './db.js';
 import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN, INTERVAL_LEVELS, DEFAULT_INTERVAL_CONFIG } from './seed.js';
-import { Gps, Speaker, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, speakDur } from './run-engine.js';
+import { Gps, Announcer, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, durationKeys } from './run-engine.js';
 
 const APP_VERSION = '1.0.0';
 const BACKUP_SCHEMA = 1;
@@ -574,18 +574,13 @@ async function renderData() {
   try { persisted = await navigator.storage?.persisted?.(); } catch { /* egal */ }
   const n = (await db.getAll('sessions')).length;
   const last = await db.getMeta('lastExport');
-  const voices = speaker.germanVoices();
-  const curVoice = speaker.voice?.voiceURI ?? '';
   const voiceCard = `<section class="card">
-      <h2>Stimme für Ansagen</h2>
-      ${voices.length ? `<label class="lbl" for="voice-pick">Stimme</label>
-        <select id="voice-pick" class="text-input">${voices.map(v => `<option value="${esc(v.voiceURI)}"${v.voiceURI === curVoice ? ' selected' : ''}>${esc(v.name)}${v.lang !== 'de-DE' ? ` (${esc(v.lang)})` : ''}</option>`).join('')}</select>`
-        : '<div class="meta">Stimmen werden geladen … Seite ggf. neu öffnen.</div>'}
+      <h2>Ansagen</h2>
       <label class="lbl" for="audio-mode">Bei Musik / Stumm-Modus</label>
       <select id="audio-mode" class="text-input">${AUDIO_MODES.map(m => `<option value="${m.v}"${m.v === speaker.audioMode ? ' selected' : ''}>${m.label}</option>`).join('')}</select>
-      ${Speaker.audioSessionSupported ? '' : '<div class="meta">Diese iOS-Version unterstützt die Einstellung nicht.</div>'}
+      ${Announcer.audioSessionSupported ? '' : '<div class="meta">Diese iOS-Version unterstützt die Einstellung nicht.</div>'}
       <div class="actions"><button class="btn" data-action="voice-test">▶ Probe hören</button></div>
-      <div class="info"><p>Hier erscheinen nur die Stimmen, die Safari für Web-Apps freigibt – meist die eingebauten Standardstimmen. Siri-Stimmen und nachgeladene Stimmen („erweitert“, „premium“) lässt Apple für Web-Apps in der Regel nicht zu.</p></div>
+      <div class="info"><p>Am besten mit laufender Musik testen. Wie iOS die einzelnen Varianten umsetzt, kann je nach Gerät abweichen.</p></div>
     </section>`;
   view.innerHTML = `<div class="head"><h1>Einstellungen</h1></div>
     ${voiceCard}
@@ -752,10 +747,10 @@ const actions = {
   'export': () => doExport(),
   'voice-test': () => {
     // Probe mit echtem Timing: 5 … 1 im Sekundentakt, „Los!“ nach genau 5 Sekunden
-    speaker.say('Intervallstart in', { interrupt: true });
-    const lat = speaker.latency, pre = speaker.estimate('Intervallstart in') + 150;
-    [5, 4, 3, 2, 1].forEach((k, i) => setTimeout(() => speaker.say(String(k), { interrupt: false }), pre + i * 1000 - lat));
-    setTimeout(() => speaker.say('Los!', { interrupt: false }), pre + 5000 - lat);
+    speaker.say('cd-work');
+    const lat = speaker.latency, pre = speaker.estimate('cd-work') + 150;
+    [5, 4, 3, 2, 1].forEach((k, i) => setTimeout(() => speaker.say(`c${k}`), pre + i * 1000 - lat));
+    setTimeout(() => speaker.say(['go', 'interval', 'n1', 'of', 'n6', 'm2']), pre + 5000 - lat);
   },
   'import': () => document.getElementById('import-file')?.click(),
 };
@@ -805,12 +800,6 @@ view.addEventListener('change', e => {
     db.setMeta('audioMode', e.target.value);
     return;
   }
-  if (e.target.id === 'voice-pick') {
-    speaker.setPreferred(e.target.value);
-    db.setMeta('voiceURI', e.target.value);
-    speaker.say('Hallo, so klinge ich.');
-    return;
-  }
   if (e.target.id === 'import-file' && e.target.files?.[0]) {
     doImport(e.target.files[0]);
     e.target.value = '';
@@ -830,12 +819,13 @@ document.addEventListener('visibilitychange', () => {
 // ---------------------------------------------------------------- Laufen + Intervalle
 const gps = new Gps();
 const AUDIO_MODES = [
+  { v: 'ambient', label: 'Mit Musik mischen (stumm = keine Ansage)' },
   { v: 'transient', label: 'Musik leiser, Ansage darüber' },
   { v: 'transient-solo', label: 'Musik kurz anhalten, danach weiter' },
   { v: 'playback', label: 'Auch im Stumm-Modus (Musik stoppt evtl.)' },
   { v: 'auto', label: 'Standard (wie bisher)' },
 ];
-const speaker = new Speaker();
+const speaker = new Announcer();
 const screenLock = new ScreenLock();
 let prepTimer = null;
 let run = null;        // laufende Aufzeichnung
@@ -960,7 +950,7 @@ function startRun() {
   gps.listeners.add(onGpsPoint);
   screenLock.on();
   // Die erste Ansage muss direkt nach dem Tippen kommen (iOS gibt Ton sonst nicht frei)
-  if (run.interval) announcePhase(); else speaker.say('Los geht’s.');
+  if (run.interval) announcePhase(); else speaker.say('start');
   state.tab = 'recording';
   render();
   scheduleCues();
@@ -988,12 +978,12 @@ function onGpsPoint(pt) {
 
 // Ansage zu Beginn einer Phase (kurz, weil direkt nach „Los“/„Stopp“ gesprochen)
 function phaseInfo(p) {
-  const d = speakDur(p.dur);
-  if (p.type === 'warmup') return `Einlaufen, ${d}.`;
-  if (p.type === 'cooldown') return `Auslaufen, ${d}.`;
-  if (p.type === 'rest') return `Pause, ${d}.`;
-  if (p.rep === run.config.reps && run.config.reps > 1) return `Letztes Intervall, ${d}.`;
-  return `Intervall ${p.rep} von ${run.config.reps}, ${d}.`;
+  const d = durationKeys(p.dur);
+  if (p.type === 'warmup') return ['warmup', ...d];
+  if (p.type === 'cooldown') return ['cooldown', ...d];
+  if (p.type === 'rest') return ['rest', ...d];
+  if (p.rep === run.config.reps && run.config.reps > 1) return ['last', ...d];
+  return ['interval', `n${p.rep}`, 'of', `n${run.config.reps}`, ...d];
 }
 
 function announcePhase({ interrupt = true } = {}) {
@@ -1004,8 +994,8 @@ function announcePhase({ interrupt = true } = {}) {
 // Countdown am Ende einer Phase: „Intervallstart in 5, 4, 3, 2, 1, los“ usw.
 function countdownWords(i) {
   const cur = run.phases[i], next = run.phases[i + 1];
-  if (next?.type === 'work') return ['Intervallstart in', 'Los!'];
-  if (cur.type === 'work') return cur.rep === run.config.reps ? ['Fertig in', 'Stopp!'] : ['Pause in', 'Stopp!'];
+  if (next?.type === 'work') return ['cd-work', 'go'];
+  if (cur.type === 'work') return cur.rep === run.config.reps ? ['cd-end', 'stop'] : ['cd-rest', 'stop'];
   return null; // z. B. Ende des Auslaufens
 }
 
@@ -1025,13 +1015,13 @@ function scheduleCues() {
   const lat = speaker.latency;
   const at = (msBeforeEnd, text) => {
     const delay = remaining - msBeforeEnd - lat;
-    if (delay >= 0) cueTimers.push(setTimeout(() => { if (run && run.runningSince) speaker.say(text, { interrupt: false }); }, delay));
+    if (delay >= 0) cueTimers.push(setTimeout(() => { if (run && run.runningSince) speaker.say(text); }, delay));
   };
-  if (phase.dur >= 60) at(30000, 'Noch 30 Sekunden.');
+  if (phase.dur >= 60) at(30000, 's30');
   const words = countdownWords(run.phaseIdx);
   if (words && phase.dur >= 10) {
     at(5000 + speaker.estimate(words[0]) + 150, words[0]);
-    for (let k = 5; k >= 1; k--) at(k * 1000, String(k));
+    for (let k = 5; k >= 1; k--) at(k * 1000, `c${k}`);
     at(0, words[1]);
   }
 }
@@ -1117,12 +1107,12 @@ function togglePause() {
     run.activeMs = activeMs();
     run.runningSince = null;
     clearCues();
-    speaker.say('Pausiert.');
+    speaker.say('paused');
   } else {
     run.runningSince = Date.now();
     run.lastPt = null;
     run.recent = [];
-    speaker.say('Weiter.');
+    speaker.say('resume');
     scheduleCues();
   }
   updateRecording();
@@ -1181,7 +1171,7 @@ async function finishRun(completed) {
   run.done = true;
   stopTimers();
   const totalMs = activeMs();
-  if (completed) speaker.say('Training beendet. Gut gemacht!', { interrupt: false });
+  if (completed) speaker.say('done', { interrupt: false });
   gps.listeners.delete(onGpsPoint);
   gps.stop();
   screenLock.off();
@@ -1197,7 +1187,7 @@ async function discardRun() {
   gps.listeners.delete(onGpsPoint);
   gps.stop();
   screenLock.off();
-  speechSynthesis?.cancel?.();
+  speaker.stop();
   run = null;
   await db.del('meta', 'activeRun');
   state.tab = 'day';
@@ -1394,9 +1384,7 @@ async function start() {
   try {
     await seedIfNeeded();
     await loadBase();
-    speaker.setPreferred(await db.getMeta('voiceURI', null));
     speaker.setAudioMode(await db.getMeta('audioMode', 'transient'));
-    speechSynthesis?.addEventListener?.('voiceschanged', () => { if (state.tab === 'data') renderData(); });
     await render();
     checkInterruptedRun();
     navigator.storage?.persist?.().catch(() => {});

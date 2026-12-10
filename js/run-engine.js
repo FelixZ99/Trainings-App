@@ -28,14 +28,6 @@ export function fmtSlider(s) {
   return s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : `${s / 60} min`;
 }
 
-// Dauer zum Vorlesen: 90 → "1 Minute 30 Sekunden"
-export function speakDur(s) {
-  const m = Math.floor(s / 60), sec = s % 60;
-  const parts = [];
-  if (m) parts.push(m === 1 ? '1 Minute' : `${m} Minuten`);
-  if (sec) parts.push(`${sec} Sekunden`);
-  return parts.join(' ') || '0 Sekunden';
-}
 
 // ---------------------------------------------------------------- Intervall-Phasen
 // config: { warmupS, workS, restS, reps, cooldownS }
@@ -104,83 +96,76 @@ export class Gps {
 }
 
 // ---------------------------------------------------------------- Sprachansagen
-// Natürlich klingende Stimmen zuerst (Premium/Erweitert muss man am iPhone einmal laden).
-const GOOD = /premium|enhanced|erweitert|neural|natural/i;
-const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|grandma|grandpa|oma|opa|eddy|flo|reed|rocko|sandy|shelley/i;
+// ---------------------------------------------------------------- Ansagen (Audio-Dateien)
+// Die Ansagen liegen als kurze Aufnahmen im Ordner audio/ (Stimme „Thorsten“, frei nutzbar).
+// Audio-Dateien statt iPhone-Sprachausgabe, weil nur für sie die Einstellung
+// „Bei Musik / Stumm-Modus“ (Safari Audio Session) greift.
+const GAP_MS = 60; // kurze Pause zwischen zusammengesetzten Teilen
 
-export class Speaker {
-  constructor() {
-    this.voice = null;
-    this.preferredURI = null;
-    this.enabled = 'speechSynthesis' in window;
-    if (this.enabled) {
-      this.choose();
-      speechSynthesis.addEventListener?.('voiceschanged', () => this.choose());
-    }
+export class Announcer {
+  constructor(base = 'audio/') {
+    this.base = base;
+    this.durations = {};
+    this.queue = [];
+    this.busy = false;
+    this.audioMode = 'transient';
+    this.el = new Audio();
+    this.el.preload = 'auto';
+    this.el.setAttribute('playsinline', '');
+    try { this.lat = Number(localStorage.getItem('clipLatency')) || 120; } catch { this.lat = 120; }
+    this.ready = fetch(base + 'clips.json').then(r => r.json()).then(d => { this.durations = d; }).catch(() => {});
+    this.el.addEventListener('ended', () => this.next());
+    this.el.addEventListener('error', () => this.next());
   }
-  // Alle deutschen Stimmen, die besten zuerst
-  germanVoices() {
-    if (!this.enabled) return [];
-    const score = v => (GOOD.test(v.name) ? 0 : 10) + (v.lang === 'de-DE' ? 0 : 1) + (NOVELTY.test(v.name) ? 50 : 0);
-    const seen = new Set();
-    return speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('de'))
-      .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name))
-      .filter(v => { const k = `${v.name}|${v.lang}`; if (seen.has(k)) return false; seen.add(k); return true; });
-  }
-  choose() {
-    const voices = this.germanVoices();
-    this.voice = voices.find(v => v.voiceURI === this.preferredURI) || voices[0] || null;
-  }
-  setPreferred(uri) { this.preferredURI = uri || null; this.choose(); }
-  // Wie sich die Ansagen gegenüber Musik und Stumm-Modus verhalten (Safari „Audio Session“).
-  // transient = Musik leiser · transient-solo = Musik kurz anhalten · playback = auch bei Stumm · auto = Standard
   static get audioSessionSupported() { return 'audioSession' in navigator; }
   setAudioMode(mode) { this.audioMode = mode || 'transient'; this.applyAudioMode(); }
   applyAudioMode() {
     try { if (navigator.audioSession && navigator.audioSession.type !== this.audioMode) navigator.audioSession.type = this.audioMode; } catch { /* nicht unterstützt */ }
   }
-  // Gemessene Werte: Anlaufzeit der Stimme und Sprechdauer je Text (werden auf dem Gerät gespeichert)
-  loadStats() {
-    if (this.stats) return;
-    try { this.stats = JSON.parse(localStorage.getItem('speechStats')) || null; } catch { this.stats = null; }
-    if (!this.stats || typeof this.stats.latency !== 'number') this.stats = { latency: 300, dur: {} };
+  // Zeit von play() bis der Ton hörbar beginnt (wird laufend gemessen)
+  get latency() { return this.lat; }
+  // Dauer einer Ansage (eine Datei oder mehrere hintereinander) in ms
+  estimate(keys) {
+    const list = Array.isArray(keys) ? keys : [keys];
+    return list.reduce((a, k) => a + (this.durations[k] ?? 600), 0) + GAP_MS * (list.length - 1);
   }
-  saveStats() { try { localStorage.setItem('speechStats', JSON.stringify(this.stats)); } catch { /* egal */ } }
-  // Erwartete Anlaufzeit in ms (Zeit von speak() bis der Ton beginnt)
-  get latency() { this.loadStats(); return this.stats.latency; }
-  // Erwartete Sprechdauer eines Textes in ms
-  estimate(text) {
-    this.loadStats();
-    return this.stats.dur[text] ?? Math.max(350, text.length * 70);
+  say(keys, { interrupt = true } = {}) {
+    const list = Array.isArray(keys) ? keys : [keys];
+    if (interrupt) { this.queue = []; this.el.pause(); this.busy = false; }
+    this.queue.push(...list);
+    if (!this.busy) this.next(true);
   }
-  say(text, { interrupt = true } = {}) {
-    if (!this.enabled) return;
-    this.loadStats();
-    if (interrupt) speechSynthesis.cancel();
-    const idle = !speechSynthesis.speaking && !speechSynthesis.pending;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = this.voice?.lang || 'de-DE';
-    if (this.voice) u.voice = this.voice;
-    u.rate = 1.0;
-    const t0 = performance.now();
-    let started = 0;
-    u.onstart = () => {
-      started = performance.now();
-      const lat = started - t0;
-      if (idle && !interrupt && lat >= 0 && lat < 2000) this.stats.latency = Math.round(0.7 * this.stats.latency + 0.3 * lat);
+  stop() { this.queue = []; this.el.pause(); this.busy = false; }
+  next(immediate = false) {
+    const k = this.queue.shift();
+    if (!k) { this.busy = false; return; }
+    this.busy = true;
+    const go = () => {
+      this.applyAudioMode();
+      this.el.src = `${this.base}${k}.m4a`;
+      const t0 = performance.now();
+      this.el.onplaying = () => {
+        this.el.onplaying = null;
+        const lat = performance.now() - t0;
+        if (lat >= 0 && lat < 1500) {
+          this.lat = Math.round(0.7 * this.lat + 0.3 * lat);
+          try { localStorage.setItem('clipLatency', String(this.lat)); } catch { /* egal */ }
+        }
+      };
+      const p = this.el.play();
+      if (p) p.catch(() => this.next());
     };
-    u.onend = () => {
-      if (!started) return;
-      const d = performance.now() - started;
-      if (d > 50 && d < 10000) {
-        const old = this.stats.dur[text];
-        this.stats.dur[text] = Math.round(old ? 0.6 * old + 0.4 * d : d);
-        this.saveStats();
-      }
-    };
-    this.applyAudioMode();
-    speechSynthesis.speak(u);
+    if (immediate) go(); else setTimeout(go, GAP_MS);
   }
+}
+
+// Dauer als Ansage-Teile: 75 s → ['m1', 'sec15']
+export function durationKeys(s) {
+  const m = Math.floor(s / 60), sec = s % 60;
+  const keys = [];
+  if (m) keys.push(`m${Math.min(m, 20)}`);
+  if (sec) keys.push(`sec${sec}`);
+  return keys;
 }
 
 // ---------------------------------------------------------------- Display bleibt an
