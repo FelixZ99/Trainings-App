@@ -52,7 +52,11 @@
 /* ---------- Grundlayout ---------- */
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+/* iOS-Web-App mit durchsichtiger Statusleiste: Ist die Seite kürzer als der Bildschirm,
+   rechnet iOS die Höhe ohne Statusleiste – feste Elemente unten rutschen dann nach oben.
+   Mit dieser Mindesthöhe ist die Seite immer genau bildschirmhoch. */
+html { min-height: calc(100% + env(safe-area-inset-top, 0px)); }
 body {
   font: 17px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
   -webkit-tap-highlight-color: transparent;
