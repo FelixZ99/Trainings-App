@@ -7,8 +7,8 @@ Läuft ohne Build-Schritt direkt über GitHub Pages. Alle Daten bleiben lokal au
 - Dateien: `index.html`, `css/app.css`, `js/app.js` (Oberfläche), `js/db.js` (Datenbank), `js/seed.js` (Startplan, Übungen, Intervall-Stufen), `js/run-engine.js` (GPS, Sprachansagen, Intervall-Phasen), `sw.js` (Offline), `manifest.webmanifest`
 
 ## Nach Änderungen an der App
-In `sw.js` die Zeile `const CACHE = 'training-v1';` hochzählen (v2, v3 …), damit das iPhone die neue Version lädt.
-Die App einmal ganz schließen und neu öffnen – ggf. zweimal.
+In `sw.js` die Versionsnummer in `const CACHE = 'training-vX';` hochzählen und in `js/app.js` `APP_VERSION`.
+Die App lädt ihre Dateien bei jedem Start frisch (offline aus dem Speicher) und lädt sich nach einem Update einmal selbst neu.
 
 ## Ansagen
 Die Sprachansagen liegen als Audio-Dateien in `audio/` (erzeugt mit Piper TTS, Stimme „Thorsten“, Lizenz CC0).

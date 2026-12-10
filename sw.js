@@ -1,6 +1,6 @@
 // Service Worker: hält die App offline verfügbar.
 // Bei jeder Änderung an der App die Versionsnummer erhöhen, damit iPhones die neue Version laden.
-const CACHE = 'training-v10';
+const CACHE = 'training-v11';
 const FILES = [
   './',
   './index.html',
@@ -82,7 +82,12 @@ const FILES = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' umgeht den Browser-Zwischenspeicher, damit wirklich die neuen Dateien geladen werden
+  event.waitUntil(
+    caches.open(CACHE)
+      .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', event => {
@@ -93,18 +98,30 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Erst aus dem Speicher antworten (schnell, offline), im Hintergrund aktualisieren.
+// App-Dateien: zuerst aus dem Netz (immer aktuell), offline aus dem Speicher.
+// Ansagen (audio/): zuerst aus dem Speicher, die ändern sich selten.
 self.addEventListener('fetch', event => {
   const req = event.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  event.respondWith(
-    caches.open(CACHE).then(async cache => {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req).then(res => {
-        if (res && res.ok) cache.put(req, res.clone());
-        return res;
-      }).catch(() => cached);
-      return cached || network;
-    })
-  );
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  if (url.pathname.includes('/audio/')) {
+    event.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req)));
+    return;
+  }
+
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await Promise.race([
+        fetch(req, { cache: 'no-cache' }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+      ]);
+      if (res && res.ok) cache.put(req, res.clone());
+      return res;
+    } catch {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      return hit || Response.error();
+    }
+  })());
 });

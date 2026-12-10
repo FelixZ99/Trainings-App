@@ -2,7 +2,7 @@ import * as db from './db.js';
 import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN, INTERVAL_LEVELS, DEFAULT_INTERVAL_CONFIG } from './seed.js';
 import { Gps, Announcer, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, durationKeys } from './run-engine.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.4';
 const BACKUP_SCHEMA = 1;
 
 // ---------------------------------------------------------------- Hilfen
@@ -1394,7 +1394,14 @@ async function start() {
     view.innerHTML = `<div class="card"><h2>Fehler beim Start</h2><p class="info">${esc(err?.message ?? err)}</p></div>`;
   }
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service Worker:', err));
+    // Neue Version installiert → einmal neu laden (aber nie während eines Laufs)
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !run) location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(reg => reg.update())
+      .catch(err => console.warn('Service Worker:', err));
   }
 }
 
