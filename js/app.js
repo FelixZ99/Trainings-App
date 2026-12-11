@@ -2,7 +2,7 @@ import * as db from './db.js';
 import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN, INTERVAL_LEVELS, DEFAULT_INTERVAL_CONFIG } from './seed.js';
 import { Gps, Announcer, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, durationKeys } from './run-engine.js';
 
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const BACKUP_SCHEMA = 1;
 
 // ---------------------------------------------------------------- Hilfen
@@ -338,7 +338,8 @@ function setRowHTML(ei, si, st) {
 
 function exerciseHTML(ex, ei) {
   return `<div class="ex">
-    <h3>${esc(ex.name)}</h3>
+    <div class="ex-head"><h3>${esc(ex.name)}</h3>
+      <button class="btn icon plain danger" data-action="ex-remove" data-ei="${ei}" aria-label="Übung ${esc(ex.name)} entfernen">🗑</button></div>
     <div class="hint">${ex.hint ? esc(ex.hint) + ' · ' : ''}kg pro Hantel · leer = Körpergewicht (KG)</div>
     <div class="sethead"><span>Satz</span><span>Wdh</span><span>Gewicht</span><span></span></div>
     ${ex.sets.map((st, si) => setRowHTML(ei, si, st)).join('')}
@@ -370,9 +371,12 @@ async function renderWorkout() {
   const done = rec.status === 'erledigt';
   view.innerHTML = `
     <div class="head"><button class="btn plain icon" data-action="close-workout" aria-label="Zurück">‹</button>
-      <h1 class="small">${esc(entry.title)}</h1><span class="badge ${entry.status}">${STATUS_LABEL[effectiveStatus(rec, rec.date)]}</span></div>
+      <h1 class="small">${esc(blockTitle(entry.block))}</h1>
+      ${entry.block.templateId ? `<button class="btn icon plain" data-action="tpl-rename" data-tpl="${entry.block.templateId}" aria-label="Training umbenennen">✎</button>` : ''}
+      <span class="badge ${entry.status}">${STATUS_LABEL[effectiveStatus(rec, rec.date)]}</span></div>
     <p class="sub">${fmtShort(rec.date)} · Eingaben werden automatisch gespeichert.</p>
-    ${html || '<p class="info">Dieses Training hat noch keine Übungen. Unter „Übungen“ kannst du welche hinzufügen.</p>'}`;
+    ${html || '<p class="info">Dieses Training hat noch keine Übungen.</p>'}
+    <button class="btn block add-ex" data-action="ex-new">+ Übung hinzufügen</button>`;
   view.classList.add('has-footer');
   const bar = document.createElement('div');
   bar.className = 'footer-bar';
@@ -423,6 +427,123 @@ async function finishWorkout() {
   await render();
 }
 
+// ---------------------------------------------------------------- Training anpassen
+// Umbenennen: der Name steht nur in der Vorlage, Woche/Tag/Verlauf lesen ihn von dort.
+function openRenameTemplate(tplId) {
+  const t = state.templates.get(tplId);
+  if (!t) return;
+  openSheet(`<form class="sheet-inner">
+    <h2>Training umbenennen</h2>
+    <p class="sub">Der neue Name gilt überall: Wochenplan, Tagesansicht und Verlauf.</p>
+    <label class="lbl" for="tpl-name">Name</label>
+    <input id="tpl-name" class="text-input" value="${esc(t.name)}" autocomplete="off" maxlength="40" required>
+    <div class="actions">
+      <button type="button" class="btn" data-action="sheet-close">Abbrechen</button>
+      <button type="submit" class="btn primary">Speichern</button>
+    </div></form>`, {
+    submit: async () => {
+      const name = sheet.querySelector('#tpl-name').value.trim();
+      if (!name) { toast('Bitte einen Namen eingeben'); return; }
+      t.name = name;
+      await db.put('templates', t);
+      closeSheet(); toast('Umbenannt');
+      if (state.tab === 'workout') keepScroll(renderWorkout); else await render();
+    },
+  });
+}
+
+// Frage „Nur heute“ / „Dauerhaft“. onPick(permanent) wird mit true/false aufgerufen.
+function scopeButtonsHTML(tplName) {
+  return `<button type="button" class="btn primary block" data-action="scope-today" style="margin-top:12px">Nur heute</button>
+    <button type="button" class="btn block" data-action="scope-forever" style="margin-top:8px">Dauerhaft für „${esc(tplName)}“</button>
+    <p class="info">Nur heute: gilt nur für diese Einheit. Dauerhaft: ab jetzt an allen Tagen mit diesem Training. Bereits gespeicherte Einheiten bleiben, wie sie sind.</p>
+    <button type="button" class="btn plain block" data-action="sheet-close">Abbrechen</button>`;
+}
+
+function openRemoveExercise(ei) {
+  const w = state.workout;
+  const ex = w.rec.strength.exercises[ei];
+  const tpl = state.templates.get(w.entry.block.templateId);
+  const apply = async permanent => {
+    const list = w.rec.strength.exercises;
+    const removed = list.splice(ei, 1)[0];
+    if (ei > 0 && list[ei - 1].supersetWithNext && !removed.supersetWithNext) list[ei - 1].supersetWithNext = false;
+    w.dirty = true;
+    await saveWorkoutDraft();
+    if (permanent && tpl) {
+      const ti = tpl.items.findIndex(it => it.exerciseId === removed.exerciseId);
+      if (ti >= 0) {
+        const r = tpl.items.splice(ti, 1)[0];
+        if (ti > 0 && tpl.items[ti - 1].supersetWithNext && !r.supersetWithNext) tpl.items[ti - 1].supersetWithNext = false;
+        await db.put('templates', tpl);
+      }
+    }
+    closeSheet();
+    toast(permanent ? `„${removed.name}“ dauerhaft entfernt` : `„${removed.name}“ für heute entfernt`);
+    keepScroll(renderWorkout);
+  };
+  openSheet(`<div class="sheet-inner">
+    <h2>„${esc(ex.name)}“ entfernen?</h2>
+    <p class="sub">Die Übung wird mit allen Sätzen aus dem Training genommen.</p>
+    ${tpl ? scopeButtonsHTML(tpl.name) : `<button type="button" class="btn primary block" data-action="scope-today">Entfernen</button>
+      <button type="button" class="btn plain block" data-action="sheet-close">Abbrechen</button>`}
+  </div>`, {
+    'scope-today': () => apply(false),
+    'scope-forever': () => apply(true),
+  });
+}
+
+function openNewExercise() {
+  const w = state.workout;
+  const tpl = state.templates.get(w.entry.block.templateId);
+  const known = [...state.exercises.values()].map(e => e.name).sort((a, b) => a.localeCompare(b, 'de'));
+  let count = 3;
+  const apply = async permanent => {
+    const name = sheet.querySelector('#new-ex-name').value.trim();
+    if (!name) { toast('Bitte einen Namen eingeben'); sheet.querySelector('#new-ex-name').focus(); return; }
+    // Gleichnamige Übung wiederverwenden (dann werden ihre letzten Werte vorgeschlagen)
+    let ex = [...state.exercises.values()].find(e => e.name.toLowerCase() === name.toLowerCase());
+    if (!ex) {
+      ex = { id: 'ex-' + uid(), name, hint: '', lastSets: null,
+        defaultSets: Array.from({ length: count }, () => ({ reps: 10, weight: null })) };
+      await db.put('exercises', ex);
+      state.exercises.set(ex.id, ex);
+    }
+    const base = ex.lastSets?.length ? ex.lastSets : null;
+    const sets = Array.from({ length: count }, (_, i) =>
+      base ? clone(base[Math.min(i, base.length - 1)]) : { reps: null, weight: null });
+    w.rec.strength.exercises.push({ exerciseId: ex.id, name: ex.name, hint: ex.hint ?? '', supersetWithNext: false, sets });
+    w.dirty = true;
+    await saveWorkoutDraft();
+    if (permanent && tpl) {
+      tpl.items.push({ exerciseId: ex.id, supersetWithNext: false });
+      await db.put('templates', tpl);
+    }
+    closeSheet();
+    toast(permanent ? `„${ex.name}“ dauerhaft hinzugefügt` : `„${ex.name}“ für heute hinzugefügt`);
+    await keepScroll(renderWorkout);
+    window.scrollTo(0, document.body.scrollHeight);
+  };
+  openSheet(`<form class="sheet-inner" onsubmit="return false">
+    <h2>Übung hinzufügen</h2>
+    <label class="lbl" for="new-ex-name">Name der Übung</label>
+    <input id="new-ex-name" class="text-input" list="ex-names" autocomplete="off" maxlength="40" placeholder="z. B. Bizeps-Curls">
+    <datalist id="ex-names">${known.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <label class="lbl">Anzahl Sätze</label>
+    <div class="stepper">
+      <button type="button" class="btn icon" data-action="cnt-minus" aria-label="Ein Satz weniger">−</button>
+      <b id="cnt">${count}</b>
+      <button type="button" class="btn icon" data-action="cnt-plus" aria-label="Ein Satz mehr">+</button>
+    </div>
+    ${tpl ? scopeButtonsHTML(tpl.name) : `<button type="button" class="btn primary block" data-action="scope-today">Hinzufügen</button>`}
+  </form>`, {
+    'cnt-minus': () => { count = Math.max(1, count - 1); sheet.querySelector('#cnt').textContent = count; },
+    'cnt-plus': () => { count = Math.min(10, count + 1); sheet.querySelector('#cnt').textContent = count; },
+    'scope-today': () => apply(false),
+    'scope-forever': () => apply(true),
+  });
+}
+
 // ---------------------------------------------------------------- Übungen
 function renderExercises() {
   const cards = [...state.templates.values()].map(t => {
@@ -437,7 +558,8 @@ function renderExercises() {
         <button class="btn icon" data-action="ex-edit" data-tpl="${t.id}" data-i="${i}" aria-label="${esc(ex.name)} bearbeiten">✎</button>
       </div>`;
     }).join('');
-    return `<section class="card"><h2>${esc(t.name)}</h2>${rows || '<p class="info">Noch keine Übungen.</p>'}
+    return `<section class="card"><div class="ex-head"><h2>${esc(t.name)}</h2>
+      <button class="btn icon plain" data-action="tpl-rename" data-tpl="${t.id}" aria-label="${esc(t.name)} umbenennen">✎</button></div>${rows || '<p class="info">Noch keine Übungen.</p>'}
       <button class="btn plain block" data-action="ex-add" data-tpl="${t.id}">+ Übung hinzufügen</button></section>`;
   }).join('');
   view.innerHTML = `<div class="head"><h1>Übungen</h1></div>
@@ -744,6 +866,9 @@ const actions = {
   'ex-down': el => moveTemplateItem(el.dataset.tpl, +el.dataset.i, 1),
   'ex-edit': el => openExerciseEditor(el.dataset.tpl, +el.dataset.i),
   'ex-add': el => openAddExercise(el.dataset.tpl),
+  'tpl-rename': el => openRenameTemplate(el.dataset.tpl),
+  'ex-remove': el => openRemoveExercise(+el.dataset.ei),
+  'ex-new': () => openNewExercise(),
   'export': () => doExport(),
   'voice-test': () => {
     // Probe mit echtem Timing: 5 … 1 im Sekundentakt, „Los!“ nach genau 5 Sekunden

@@ -380,3 +380,13 @@ body.recording #view { padding-bottom: calc(var(--safe-bottom) + 16px); }
 .superset .ex { border-left-width: 4px; }
 .dayrow.is-today { border: 2px solid var(--today); border-left: 6px solid var(--today); }
 .btn.soft { color: var(--accent); }
+
+/* ---------- Training anpassen ---------- */
+.ex-head { display: flex; align-items: center; gap: 4px; }
+.ex-head h3, .ex-head h2 { flex: 1; min-width: 0; }
+.ex-head .btn.icon { font-size: 18px; margin: -8px -8px -8px 0; }
+.card .ex-head .btn.icon { color: var(--muted); }
+.add-ex { margin-bottom: 12px; color: var(--accent); }
+.stepper { display: flex; align-items: center; gap: 16px; }
+.stepper b { font-size: 24px; min-width: 32px; text-align: center; font-variant-numeric: tabular-nums; }
+.stepper .btn { background: var(--card-2); box-shadow: none; font-size: 24px; }

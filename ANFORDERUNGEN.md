@@ -17,6 +17,12 @@
    - Legs hard: Squats, Side Leg Raises, Split Squats (2 Hanteln, Gewicht pro Hantel)
    - Übungen sollen sich später bearbeiten lassen.
 3. Backup: Export aller Daten als Datei und Import
+4. **Trainings umbenennen** (Erweiterung): Jedes Krafttraining (z. B. „Upper Body“, „Legs easy“) lässt sich über ein Stift-Symbol neben dem Namen frei umbenennen. Der neue Name gilt überall: Wochenplan, Tagesansicht, Verlauf.
+5. **Übungen im Training entfernen und hinzufügen** (Erweiterung):
+   - In der Ansicht eines Trainings kann eine ganze Übung über ein Papierkorb-Symbol entfernt werden.
+   - Über „Übung hinzufügen“ lässt sich eine Übung anlegen: Name eingeben, Anzahl Sätze wählen, dann wie gewohnt Wiederholungen und Gewicht eintragen.
+   - Bei jeder dieser Änderungen fragt die App: „Nur heute“ (gilt nur für diese Einheit, Vorlage bleibt) oder „Dauerhaft für dieses Training“ (Vorlage wird geändert, gilt ab dann an allen Tagen mit diesem Training).
+   - Bereits gespeicherte, vergangene Einheiten bleiben unverändert.
 
 ## Etappen 2 + 3 (umgesetzt, zusammen gebaut)
 2. **Laufen:** GPS-Aufzeichnung (Distanz, Zeit, Pace), Display bleibt an (Wake Lock), RPE 1–10 nach jeder Einheit

@@ -1,6 +1,6 @@
 // Service Worker: hält die App offline verfügbar.
 // Bei jeder Änderung an der App die Versionsnummer erhöhen, damit iPhones die neue Version laden.
-const CACHE = 'training-v15';
+const CACHE = 'training-v16';
 const FILES = [
   './',
   './index.html',
