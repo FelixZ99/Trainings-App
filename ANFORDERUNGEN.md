@@ -3,7 +3,7 @@
 ## Technik
 - Reine Web-App (HTML, CSS, JavaScript), ohne Build-Schritt, damit sie direkt über GitHub Pages läuft
 - PWA: manifest + Service Worker, damit sie über „Zum Home-Bildschirm“ im Vollbild startet
-- Zielgerät iPhone 17 (402 × 874 pt), nur Hochformat, Safe Areas (Dynamic Island, Home-Indikator), Tippflächen mind. 44 pt, Hell- und Dunkelmodus
+- Zielgerät iPhone 17 (402 × 874 pt), nur Hochformat, Safe Areas (Dynamic Island, Home-Indikator), Tippflächen mind. 44 pt, Hell- und Dunkelmodus (später geändert: immer helles Design)
 - Oberfläche auf Deutsch, schlicht, nicht überladen
 - Daten lokal im Browser (IndexedDB). Im Datenmodell für Läufe/Intervalle schon ein Feld für Herzfrequenz vorsehen (vorerst leer)
 - Am Ende auf main committen und erklären, wie GitHub Pages eingeschaltet und die App aufs iPhone geholt wird

@@ -2,7 +2,7 @@ import * as db from './db.js';
 import { SEED_EXERCISES, SEED_TEMPLATES, SEED_PLAN, INTERVAL_LEVELS, DEFAULT_INTERVAL_CONFIG } from './seed.js';
 import { Gps, Announcer, ScreenLock, buildPhases, totalDuration, haversine, fmtDur, fmtPace, paceOf, fmtKm, fmtSlider, durationKeys } from './run-engine.js';
 
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 const BACKUP_SCHEMA = 1;
 
 // ---------------------------------------------------------------- Hilfen

@@ -1,6 +1,6 @@
-/* ---------- Farben (hell / dunkel) ---------- */
+/* ---------- Farben (immer hell, auch wenn das iPhone auf „Dunkel“ steht) ---------- */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #f2f5fa;
   --card: #ffffff;
   --card-2: #eaf0f8;
@@ -25,28 +25,6 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --tabbar-h: 56px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #07122b;
-    --card: #102043;
-    --card-2: #182c57;
-    --text: #eef3fb;
-    --muted: #93a3c2;
-    --line: #22345e;
-    --accent: #55bbec;
-    --accent-text: #07122b;
-    --accent-soft: #15365e;
-    --done: #55bbec;
-    --done-soft: #123a5a;
-    --missed: #e0677a;
-    --missed-soft: #3a1622;
-    --planned: #6f81a6;
-    --input-bg: #182c57;
-    --tab-bg: rgba(10, 22, 48, 0.94);
-    --shadow: none;
-  }
 }
 
 /* ---------- Grundlayout ---------- */
@@ -333,7 +311,6 @@ dialog#sheet::backdrop { background: rgba(0, 0, 0, 0.4); }
 
 /* ---------- Laufen: Vorbereitung ---------- */
 :root { --work: #a23749; --rest: #3a83c7; --stripe: #55bbec; --today: #a23749; }
-@media (prefers-color-scheme: dark) { :root { --work: #e0677a; --rest: #55bbec; --today: #e0677a; } }
 
 .gps-line { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; margin: 0 0 14px; }
 .gps-line.small { font-size: 13px; margin: 0; }
