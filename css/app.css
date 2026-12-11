@@ -1,23 +1,23 @@
 /* ---------- Farben (hell / dunkel) ---------- */
 :root {
   color-scheme: light dark;
-  --bg: #f2f2f7;
+  --bg: #f2f5fa;
   --card: #ffffff;
-  --card-2: #f7f7fa;
-  --text: #111114;
-  --muted: #6c6c72;
-  --line: #e1e1e6;
-  --accent: #0a7c6e;
+  --card-2: #eaf0f8;
+  --text: #0b1b3f;
+  --muted: #5d6b85;
+  --line: #dce3ee;
+  --accent: #102d6f;
   --accent-text: #ffffff;
-  --accent-soft: #dff2ee;
-  --done: #1f8a3b;
-  --done-soft: #e2f4e6;
-  --missed: #c4372b;
-  --missed-soft: #fbe5e2;
-  --planned: #6c6c72;
-  --input-bg: #f2f2f7;
-  --tab-bg: rgba(249, 249, 251, 0.92);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --accent-soft: #e3ecf8;
+  --done: #3a83c7;
+  --done-soft: #e1eefa;
+  --missed: #a23749;
+  --missed-soft: #f7e4e7;
+  --planned: #8a97af;
+  --input-bg: #eef2f8;
+  --tab-bg: rgba(255, 255, 255, 0.94);
+  --shadow: 0 1px 2px rgba(16, 45, 111, 0.07);
   --radius: 14px;
   --tap: 44px;
   --safe-top: env(safe-area-inset-top, 0px);
@@ -29,22 +29,22 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #000000;
-    --card: #1c1c1e;
-    --card-2: #2a2a2d;
-    --text: #f2f2f5;
-    --muted: #9a9aa1;
-    --line: #333337;
-    --accent: #3cc3ad;
-    --accent-text: #00211c;
-    --accent-soft: #10332e;
-    --done: #4cd26b;
-    --done-soft: #14301c;
-    --missed: #ff6b5e;
-    --missed-soft: #3a1714;
-    --planned: #9a9aa1;
-    --input-bg: #2a2a2d;
-    --tab-bg: rgba(22, 22, 24, 0.92);
+    --bg: #07122b;
+    --card: #102043;
+    --card-2: #182c57;
+    --text: #eef3fb;
+    --muted: #93a3c2;
+    --line: #22345e;
+    --accent: #55bbec;
+    --accent-text: #07122b;
+    --accent-soft: #15365e;
+    --done: #55bbec;
+    --done-soft: #123a5a;
+    --missed: #e0677a;
+    --missed-soft: #3a1622;
+    --planned: #6f81a6;
+    --input-bg: #182c57;
+    --tab-bg: rgba(10, 22, 48, 0.94);
     --shadow: none;
   }
 }
@@ -332,8 +332,8 @@ dialog#sheet::backdrop { background: rgba(0, 0, 0, 0.4); }
 }
 
 /* ---------- Laufen: Vorbereitung ---------- */
-:root { --work: #e8590c; --rest: #1f6fd1; }
-@media (prefers-color-scheme: dark) { :root { --work: #ff8a3d; --rest: #5aa2ff; } }
+:root { --work: #a23749; --rest: #3a83c7; --stripe: #55bbec; --today: #a23749; }
+@media (prefers-color-scheme: dark) { :root { --work: #e0677a; --rest: #55bbec; --today: #e0677a; } }
 
 .gps-line { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; margin: 0 0 14px; }
 .gps-line.small { font-size: 13px; margin: 0; }
@@ -397,3 +397,9 @@ body.recording #view { padding-bottom: calc(var(--safe-bottom) + 16px); }
 .card .actions { flex-wrap: nowrap; }
 .card .actions .btn.icon { flex: none; }
 .card .actions .btn { white-space: nowrap; padding: 0 12px; }
+
+/* ---------- Hervorhebungen: hellblauer Streifen an Karten, heutiger Tag rot ---------- */
+.card, .dayrow, .ex { border-left: 4px solid var(--stripe); }
+.superset .ex { border-left-width: 4px; }
+.dayrow.is-today { border: 2px solid var(--today); border-left: 6px solid var(--today); }
+.btn.soft { color: var(--accent); }
